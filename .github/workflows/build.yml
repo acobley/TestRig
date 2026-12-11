@@ -5,7 +5,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-build]   # TEMP: windows-build until the first run is green
   pull_request:
   workflow_dispatch:
 
@@ -54,7 +54,7 @@ jobs:
           path: dist/TestRig
 
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/windows-build'   # TEMP
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
