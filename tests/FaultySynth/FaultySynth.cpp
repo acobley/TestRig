@@ -7,6 +7,8 @@
 //                   ScopedNoDenormals: in the tail they decay into denormals
 //                   and stick at the smallest one for good
 //   Blow-up         Resonance at its maximum divides by zero: Inf, then NaN
+//   Not saved       a setting the state chunk leaves out (it does nothing to
+//                   the sound): TestRig must notice, and set it back itself
 //
 // Not installed anywhere: build/.../FaultySynth.vst3 is used in place.
 
@@ -48,6 +50,7 @@ public:
         addParameter (resonance  = new AudioParameterFloat  ({ "res", 1 }, "Resonance", 0.0f, 1.0f, 0.2f));
         addParameter (cutoff     = new AudioParameterFloat  ({ "cut", 1 }, "Cutoff", 0.0f, 1.0f, 1.0f));
         addParameter (level      = new AudioParameterFloat  ({ "lvl", 1 }, "Level", 0.0f, 1.0f, 0.5f));
+        addParameter (notSaved   = new AudioParameterChoice ({ "nsv", 1 }, "Not saved", { "Low", "High" }, 0));
     }
 
     const String getName() const override              { return "FaultySynth"; }
@@ -74,16 +77,18 @@ public:
 
     void getStateInformation (MemoryBlock& dest) override
     {
+        // the fault: everything but "Not saved"
         MemoryOutputStream out (dest, false);
         for (auto* p : getParameters())
-            out.writeFloat (p->getValue());
+            if (p != notSaved)
+                out.writeFloat (p->getValue());
     }
 
     void setStateInformation (const void* data, int size) override
     {
         MemoryInputStream in (data, (size_t) size, false);
         for (auto* p : getParameters())
-            if (! in.isExhausted())
+            if (p != notSaved && ! in.isExhausted())
                 p->setValueNotifyingHost (in.readFloat());
     }
 
@@ -110,6 +115,7 @@ private:
     AudioParameterChoice* oscillator;
     AudioParameterBool* trap;
     AudioParameterFloat *resonance, *cutoff, *level;
+    AudioParameterChoice* notSaved;
     double sampleRate = 44100;
     Voice voices[16];
 

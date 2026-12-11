@@ -46,6 +46,18 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
    long reverb tails between tones. Harmonic distortion is fine: only what is
    *not* a multiple of the input tone counts. Raise **FX input** to drive a
    saturator harder.
+
+   **Your settings are kept.** Before testing, TestRig lets anything you
+   changed reach the plug-in (a VST3 processor only hears about an edit when
+   it next processes audio, and TestRig plays nothing while idle), then saves
+   the plug-in's own state and the value of every parameter. Each test starts
+   from those, and they're put back at the end. The Log tab lists, as each
+   test starts, the parameters that aren't at their defaults (or the first 20
+   if they all are). If the plug-in's saved state doesn't bring a parameter
+   back, TestRig sets it directly and the Summary, text report and PDF carry
+   a note (not a fail) naming it, since a DAW reopening a project would lose
+   that setting. A setting that is neither a parameter nor in the saved state
+   can't be kept by TestRig or any host.
 3. Choose the settings and press **Run Tests**. A full run of a light synth
    takes 10-60 s.
 4. **Save PDF...** saves the report as one PDF (A4 landscape): the verdict
@@ -97,7 +109,7 @@ build/TestRigCli_artefacts/Release/TestRigCli ~/Library/Audio/Plug-Ins/VST3/R2Sy
 
 The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
 `--only aliasing,denormals,nan,response` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--set "Name=0.5"` sets a
-parameter (0-1) first. `--settle 1` is how long the message loop runs after the
+parameter (0-1) first, and the report ends with its value after the run. `--settle 1` is how long the message loop runs after the
 plug-in loads, before testing (see above). Both the CLI and the app take a
 `.vst3` or a `.component` path, or an Audio Unit identifier as the app's list
 stores it, such as `"AudioUnit:Synths/aumu,NTWS,KORG"`. The app takes
@@ -118,9 +130,12 @@ the tests catch what they claim:
 - response: FaultyFX's **Latency lie** reports 64 samples of latency and adds
   none (should warn); its **Tone** is an honest one-pole low-pass at
   20 Hz x 1000^Tone (0.5 = 632 Hz: -3 dB and -45 degrees there)
+- saved state: FaultySynth's **Not saved** is left out of its state chunk;
+  TestRig should note it and still test with, and leave, the value you set
 
 `./build.sh --test` runs both, expects all three tests to fail, and checks
-that they pass with the faults switched off.
+that they pass with the faults switched off. It also checks that the CLI's
+"After the run:" lines show each `--set` parameter still at its value.
 
 ## Limits
 

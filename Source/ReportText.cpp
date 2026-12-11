@@ -27,6 +27,9 @@ String make (const TestReport& r)
 
     s << "OVERALL: " << verdictName (r.overall()) << "\n\n";
 
+    if (r.stateNotRestored.size() > 0)
+        s << "NOTE (saved state): " << r.stateNote() << "\n\n";
+
     s << "Aliasing  [" << verdictName (r.aliasing.verdict) << "]  " << r.aliasing.summary << "\n";
     for (auto& rate : r.aliasing.rates)
     {

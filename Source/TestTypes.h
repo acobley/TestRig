@@ -178,5 +178,19 @@ struct TestReport
     NaNResult nan;
     ResponseResult response;
 
+    // Parameters the plug-in's own saved state (its chunk) didn't bring back
+    // when TestRig restored it, as "Quality (High -> Low)". TestRig sets these
+    // back directly, so the tests still ran with the user's settings; this is
+    // a note about the plug-in, not a test result, and doesn't affect overall().
+    juce::StringArray stateNotRestored;
+
+    juce::String stateNote() const
+    {
+        if (stateNotRestored.isEmpty()) return {};
+        return "Restoring the plug-in's saved state didn't bring back: " + stateNotRestored.joinIntoString (", ")
+             + ". TestRig set " + (stateNotRestored.size() == 1 ? "it" : "them") + " back directly, but a DAW reopening a project would lose "
+             + (stateNotRestored.size() == 1 ? "it." : "them.");
+    }
+
     Verdict overall() const { return worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict); }
 };

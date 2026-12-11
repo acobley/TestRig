@@ -56,7 +56,11 @@ private:
     LogFn log;
     std::atomic<bool> stopRequested { false };
 
+    // The user's settings, taken once queued parameter changes have reached
+    // the plug-in: its own state chunk, and every parameter's normalised
+    // value, because a chunk doesn't always hold everything (see restoreState)
     juce::MemoryBlock originalState;
+    std::vector<float> originalValues;
     bool isEffect = false;
     int numChannels = 2, numOutputs = 2, numInputs = 0;
     juce::AudioBuffer<float> buffer;
@@ -73,7 +77,10 @@ private:
 
     bool setUpBuses (juce::String& error);
     void prepare (double sampleRate, int maxBlock);
+    void captureState (TestReport&);
     void restoreState();
+    void flushParameters();
+    void logParameters();
 
     /** Renders `total` samples in blocks of up to `blockSize`, delivering the
         events at their sample positions. Every output sample is checked. */

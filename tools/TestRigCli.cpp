@@ -149,7 +149,16 @@ int main (int argc, char* argv[])
     runner.run (report);
     std::cerr << "\n\n";
 
-    std::cout << ReportText::make (report) << std::endl;
+    std::cout << ReportText::make (report);
+
+    // the run must leave the plug-in as it found it
+    for (int i = 0; i < args.size() - 1; ++i)
+        if (args[i] == "--set")
+            for (auto* p : instance->getParameters())
+                if (p->getName (256).equalsIgnoreCase (args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim()))
+                    std::cout << "After the run: " << p->getName (256) << " = " << p->getCurrentValueAsText().trim()
+                              << " (" << String (p->getValue(), 3) << ")\n";
+    std::cout << std::endl;
 
     if (auto v = value ("--csv"); v.isNotEmpty())
     {

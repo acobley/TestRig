@@ -133,10 +133,112 @@ void TestRunner::prepare (double sampleRate, int maxBlock)
     currentMaxBlock = maxBlock;
 }
 
+//==============================================================================
+//  The user's settings: every test starts from them, and they're put back at
+//  the end, so a run never leaves the plug-in different from how it was found
+//==============================================================================
+static constexpr float paramTolerance = 1.0e-4f;
+
+/** A VST3 processor only hears about a parameter change (from the editor, or
+    from setValue) inside its next process() call, and TestRig processes no
+    audio while it's idle, so a change made just before a run hasn't reached
+    the processor yet. Its saved state would still have the old value. One
+    block of silence delivers everything queued. */
+void TestRunner::flushParameters()
+{
+    const double sr = settings.sampleRates.empty() ? 44100.0 : settings.sampleRates.front();
+    prepare (sr, settings.blockSize);
+    // not render(): this also runs after a Stop, and must not throw
+    MidiBuffer none;
+    processOnce (settings.blockSize, none, 0, nullptr);
+}
+
+void TestRunner::captureState (TestReport& report)
+{
+    flushParameters();
+
+    auto& params = plugin.getParameters();
+    originalValues.clear();
+    for (auto* p : params)
+        originalValues.push_back (p->getValue());
+
+    plugin.getStateInformation (originalState);
+
+    // Does the chunk bring back everything the user set? Move every parameter
+    // that isn't at its default there, let that reach the processor, load the
+    // chunk, and see which ones it left behind.
+    std::vector<int> moved;
+    for (int i = 0; i < params.size(); ++i)
+        if (std::abs (originalValues[(size_t) i] - params[i]->getDefaultValue()) > paramTolerance)
+            moved.push_back (i);
+
+    if (! moved.empty() && originalState.getSize() > 0)
+    {
+        for (int i : moved) params[i]->setValue (params[i]->getDefaultValue());
+        flushParameters();
+        plugin.setStateInformation (originalState.getData(), (int) originalState.getSize());
+
+        for (int i : moved)
+        {
+            auto* p = params[i];
+            const float want = originalValues[(size_t) i];
+            if (std::abs (p->getValue() - want) > paramTolerance)
+                report.stateNotRestored.add (p->getName (64) + " (" + p->getText (want, 64).trim() + " -> " + p->getCurrentValueAsText().trim() + ")");
+        }
+    }
+
+    if (report.stateNotRestored.size() > 0)
+        log ("Note: " + report.stateNote());
+
+    restoreState();
+}
+
+/** The chunk first, as a DAW reopening a project would, then any parameter
+    it didn't bring back is set directly. A setting that is neither a
+    parameter nor in the chunk can't be preserved by any host. */
 void TestRunner::restoreState()
 {
     if (originalState.getSize() > 0)
         plugin.setStateInformation (originalState.getData(), (int) originalState.getSize());
+
+    auto& params = plugin.getParameters();
+    for (int i = 0; i < params.size() && i < (int) originalValues.size(); ++i)
+        if (std::abs (params[i]->getValue() - originalValues[(size_t) i]) > paramTolerance)
+            params[i]->setValue (originalValues[(size_t) i]);
+}
+
+/** What the plug-in is set to as a test starts: the parameters that aren't at
+    their defaults, or the first few if they all are. */
+void TestRunner::logParameters()
+{
+    auto& params = plugin.getParameters();
+    if (params.isEmpty()) { log ("  No parameters."); return; }
+
+    StringArray changed;
+    for (auto* p : params)
+        if (std::abs (p->getValue() - p->getDefaultValue()) > paramTolerance)
+            changed.add (p->getName (64) + " = " + p->getCurrentValueAsText().trim());
+
+    constexpr int maxShown = 40;
+    if (changed.isEmpty())
+    {
+        StringArray first;
+        for (int i = 0; i < jmin (20, params.size()); ++i)
+            first.add (params[i]->getName (64) + " = " + params[i]->getCurrentValueAsText().trim());
+        log ("  All " + String (params.size()) + " parameters at their defaults: " + first.joinIntoString (", ")
+             + (params.size() > 20 ? ", ..." : ""));
+        return;
+    }
+
+    log ("  " + String (changed.size()) + " of " + String (params.size()) + " parameters changed from their defaults:");
+    for (int i = 0; i < jmin (maxShown, changed.size()); i += 4)
+    {
+        StringArray row;
+        for (int j = i; j < jmin (i + 4, maxShown, changed.size()); ++j) row.add (changed[j]);
+        log ("    " + row.joinIntoString (",  "));
+    }
+    if (changed.size() > maxShown)
+        log ("    ... and " + String (changed.size() - maxShown) + " more");
 }
 
 double TestRunner::processOnce (int n, const MidiBuffer& events, int64 position, const InputFn* input)
@@ -268,7 +370,7 @@ void TestRunner::run (TestReport& report)
         return;
     }
 
-    plugin.getStateInformation (originalState);
+    captureState (report);
 
     const bool doResponse = settings.runResponse && isEffect;
     const double weightA = settings.runAliasing ? 0.5 : 0.0;
@@ -277,12 +379,20 @@ void TestRunner::run (TestReport& report)
     const double weightR = doResponse ? 0.1 : 0.0;
     const double totalWeight = jmax (0.001, weightA + weightD + weightN + weightR);
 
+    const auto startTest = [this]
+    {
+        restoreState();
+        log (phase + ": parameters as the test starts");
+        logParameters();
+    };
+
     try
     {
         if (settings.runAliasing)
         {
             phase = "Aliasing";
             progressBase = 0; progressSpan = weightA / totalWeight;
+            startTest();
             runAliasing (report.aliasing);
         }
 
@@ -290,6 +400,7 @@ void TestRunner::run (TestReport& report)
         {
             phase = "Denormals";
             progressBase = weightA / totalWeight; progressSpan = weightD / totalWeight;
+            startTest();
             runDenormals (report.denormals);
         }
 
@@ -297,6 +408,7 @@ void TestRunner::run (TestReport& report)
         {
             phase = "NaN/Inf";
             progressBase = (weightA + weightD) / totalWeight; progressSpan = weightN / totalWeight;
+            startTest();
             runNaN (report.nan);
         }
 
@@ -304,6 +416,7 @@ void TestRunner::run (TestReport& report)
         {
             phase = "Frequency response";
             progressBase = (weightA + weightD + weightN) / totalWeight; progressSpan = weightR / totalWeight;
+            startTest();
             runResponse (report.response);
         }
     }
@@ -313,8 +426,10 @@ void TestRunner::run (TestReport& report)
         log ("Stopped.");
     }
 
-    plugin.releaseResources();
+    // the user's settings back, all the way to the processor
     restoreState();
+    flushParameters();
+    plugin.releaseResources();
 
     report.secondsTaken = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - startTicks);
     progress (1.0, report.cancelled ? "Stopped" : "Done");

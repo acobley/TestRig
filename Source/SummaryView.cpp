@@ -59,6 +59,17 @@ void SummaryView::paint (Graphics& g)
     g.drawText ("Overall", overallRow.removeFromLeft (80), Justification::centredLeft);
     Theme::drawBadge (g, overallRow.removeFromLeft (120).reduced (0, 4), report->overall(), 15.0f);
 
+    if (report->stateNotRestored.size() > 0)
+    {
+        // a note about the plug-in, not a verdict: it doesn't change Overall
+        auto note = overallRow.withTrimmedLeft (20.0f);
+        g.setColour (Theme::warning);
+        g.fillRect (note.removeFromLeft (4.0f).reduced (0, 2));
+        g.setColour (Theme::ink);
+        g.setFont (Theme::font (13.5f));
+        g.drawFittedText ("Note: " + report->stateNote(), note.withTrimmedLeft (10.0f).toNearestInt(), Justification::centredLeft, 2, 0.9f);
+    }
+
     if (report->error.isNotEmpty())
     {
         g.setColour (Theme::critical);

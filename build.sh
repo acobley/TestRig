@@ -103,6 +103,15 @@ if [ "$TEST" = 1 ]; then
 	"$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" | grep -E "^Denormals \[PASS\]"
 
 	echo
+	echo "== FaultySynth's state chunk leaves out \"Not saved\": TestRig should note it (without failing),"
+	echo "   test with the settings given, and leave them as they were =="
+	out=$("$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" --set "Not saved=1")
+	echo "$out" | grep -E "^OVERALL: PASS"
+	echo "$out" | grep -F "didn't bring back: Not saved (High -> Low)"
+	echo "$out" | grep -E "^After the run: Denormal trap = Off"
+	echo "$out" | grep -E "^After the run: Not saved = High"
+
+	echo
 	echo "== FaultyFX: every test should FAIL =="
 	set +e
 	"$CLI" "$FAULTYFX" --step 6 --tail 8
