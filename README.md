@@ -186,9 +186,8 @@ machine in the loop yet.
   and by hand (Actions > Build > Run workflow). The Windows job configures,
   builds Release, runs `ctest` and uploads **TestRig-windows** (TestRig.exe,
   TestRigCli.exe, README-windows.txt, README.md) as an artifact: Actions > the
-  run > Artifacts. The macOS job runs only when started by hand, since the Mac
-  is built and tested locally (the repository is public, so Actions minutes
-  are free either way: put the Mac job on every push if you'd like that).
+  run > Artifacts. CI is Windows only: the Mac is built, tested, signed and
+  notarised locally with `build.sh` and `installer/build-installer.sh`.
 - `.github/workflows/windows-release.yml`: started by `publish-release.sh`
   after it creates a release, or by hand with a tag. It checks out the tag,
   checks the tag matches `APP_VERSION`, builds, runs `ctest`, and attaches

@@ -1,11 +1,12 @@
-# Build and test TestRig. Windows on every push to main and every pull request;
-# macOS only when started by hand (Actions > Build > Run workflow), since the
-# Mac is built, signed and tested locally for releases.
+# Build and test TestRig on Windows: every push to main (and to windows-build,
+# while that branch is being tested), every pull request, and by hand
+# (Actions > Build > Run workflow). CI is Windows only: the Mac is built,
+# tested, signed and notarised locally (build.sh, build-installer.sh).
 name: Build
 
 on:
   push:
-    branches: [main, windows-build]   # TEMP: windows-build until the first run is green
+    branches: [main, windows-build]
   pull_request:
   workflow_dispatch:
 
@@ -52,24 +53,3 @@ jobs:
         with:
           name: TestRig-windows
           path: dist/TestRig
-
-  macos:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/windows-build'   # TEMP
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Cache JUCE
-        id: juce-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/juce-${{ env.JUCE_VERSION }}
-          key: juce-${{ env.JUCE_VERSION }}-${{ runner.os }}
-      - name: Fetch JUCE
-        if: steps.juce-cache.outputs.cache-hit != 'true'
-        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/juce-$JUCE_VERSION"
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DFETCHCONTENT_SOURCE_DIR_JUCE=$RUNNER_TEMP/juce-$JUCE_VERSION"
-      - name: Build
-        run: cmake --build build --config Release --parallel
-      - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
