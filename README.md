@@ -148,3 +148,7 @@ that they pass with the faults switched off. It also checks that the CLI's
 - An effect with a long tail (reverb, delay) gets up to 3 s to go quiet
   between aliasing tones, then a reset(); anything still ringing counts as
   non-harmonic. Set it dry or short for the aliasing test.
+
+## Icon
+
+The app icon (a flask, one wave in, rainbow waves out) is `Resources/TestRigIcon.svg`, made by `python3 tools/make-icon.py Resources/TestRigIcon.svg`; the build turns it into the .icns.

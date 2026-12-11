@@ -74,7 +74,10 @@ juce_add_gui_app(TestRig
     PRODUCT_NAME    "${APP_NAME}"
     VERSION         ${APP_VERSION}
     COMPANY_NAME    "${COMPANY_NAME}"
-    BUNDLE_ID       ${BUNDLE_ID})
+    BUNDLE_ID       ${BUNDLE_ID}
+    # made by tools/make-icon.py; juceaide renders the SVG into the .icns
+    ICON_BIG        "${CMAKE_CURRENT_SOURCE_DIR}/Resources/TestRigIcon.svg"
+    ICON_SMALL      "${CMAKE_CURRENT_SOURCE_DIR}/Resources/TestRigIcon.svg")
 
 target_sources(TestRig PRIVATE
     ${ENGINE_SOURCES}
