@@ -1,0 +1,75 @@
+# Build and test TestRig. Windows on every push to main and every pull request;
+# macOS only when started by hand (Actions > Build > Run workflow), since the
+# Mac is built, signed and tested locally for releases.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  JUCE_VERSION: 8.0.10
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # JUCE, fetched once and cached; FETCHCONTENT_SOURCE_DIR_JUCE makes
+      # CMake's FetchContent use it instead of cloning it again
+      - name: Cache JUCE
+        id: juce-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/juce-${{ env.JUCE_VERSION }}
+          key: juce-${{ env.JUCE_VERSION }}-${{ runner.os }}
+      - name: Fetch JUCE
+        if: steps.juce-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/juce-$JUCE_VERSION"
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -A x64 "-DFETCHCONTENT_SOURCE_DIR_JUCE=$RUNNER_TEMP/juce-$JUCE_VERSION"
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p dist/TestRig
+          cp build/TestRig_artefacts/Release/TestRig.exe \
+             build/TestRigCli_artefacts/Release/TestRigCli.exe \
+             installer/windows/README-windows.txt dist/TestRig/
+          cp README.md dist/TestRig/README.md
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: TestRig-windows
+          path: dist/TestRig
+
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache JUCE
+        id: juce-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/juce-${{ env.JUCE_VERSION }}
+          key: juce-${{ env.JUCE_VERSION }}-${{ runner.os }}
+      - name: Fetch JUCE
+        if: steps.juce-cache.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/juce-$JUCE_VERSION"
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DFETCHCONTENT_SOURCE_DIR_JUCE=$RUNNER_TEMP/juce-$JUCE_VERSION"
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

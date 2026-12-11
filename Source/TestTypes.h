@@ -124,6 +124,7 @@ struct DenormalResult
     bool deterministic = true;          // two FTZ-off runs gave identical output
     double ftzDivergesAtSeconds = -1;   // first sample where FTZ on/off outputs differ (-1: never)
     bool appleSilicon = false;
+    juce::String cpu;                   // the processor the CPU figures were measured on
 };
 
 //==============================================================================

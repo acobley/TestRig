@@ -1,0 +1,15 @@
+# Line endings: LF in the repository; scripts keep the ending they need on
+# every machine, so a Windows checkout can't break build.sh on the Mac.
+* text=auto
+*.sh   text eol=lf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.yml  text eol=lf
+
+*.png  binary
+*.pdf  binary
+*.wav  binary
+*.icns binary
+*.ico  binary
+*.pkg  binary
+*.zip  binary

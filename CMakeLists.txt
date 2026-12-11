@@ -25,6 +25,13 @@ project(TestRig VERSION ${APP_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Windows: link the C++ runtime statically, so TestRig.exe runs on a PC without
+# the Visual C++ Redistributable. Set before JUCE is added, so all of it agrees.
+# No /arch flag: MSVC's default x64 baseline (SSE2) runs on old PCs too.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 option(TESTRIG_FIXTURE "Build FaultySynth and FaultyFX, the deliberately broken plug-ins the tests are checked against" ON)
 
 #-----------------------------------------------------------------------------
@@ -68,11 +75,13 @@ endif()
 # JUCE's VST3 MIDI CC mapping bug (cmake/patch-juce.cmake, as in SimpleDaw)
 execute_process(COMMAND "${CMAKE_COMMAND}" -DJUCE_SRC=${_juce_src} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce.cmake")
 
-foreach(ext cpp mm)
-    set_source_files_properties(
-        "${_juce_src}/modules/juce_audio_processors/juce_audio_processors.${ext}"
-        PROPERTIES COMPILE_OPTIONS "-Wno-deprecated-declarations")
-endforeach()
+if(NOT MSVC)
+    foreach(ext cpp mm)
+        set_source_files_properties(
+            "${_juce_src}/modules/juce_audio_processors/juce_audio_processors.${ext}"
+            PROPERTIES COMPILE_OPTIONS "-Wno-deprecated-declarations")
+    endforeach()
+endif()
 
 # The engine: hosting, the tests and the analysis. No GUI.
 set(ENGINE_SOURCES
@@ -81,9 +90,15 @@ set(ENGINE_SOURCES
     Source/FreqResponse.cpp
     Source/ReportText.cpp)
 
+# Audio Units are macOS-only: Windows hosts VST3 only
+if(APPLE)
+    set(_host_au JUCE_PLUGINHOST_AU=1)
+else()
+    set(_host_au JUCE_PLUGINHOST_AU=0)
+endif()
 set(HOST_DEFINITIONS
     JUCE_PLUGINHOST_VST3=1
-    $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
+    ${_host_au}
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0)
 
@@ -201,4 +216,42 @@ if(TESTRIG_FIXTURE)
         PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+endif()
+
+#-----------------------------------------------------------------------------
+# CTest: ctest --test-dir build -C Release  (the same checks as build.sh --test)
+#-----------------------------------------------------------------------------
+enable_testing()
+add_test(NAME analysis COMMAND TestRigAnalysisTests)
+
+if(TESTRIG_FIXTURE)
+    # One TestRigCli run against a fixture: ARGS and EXPECT are @@-separated,
+    # EXPECT is regexes that must each match a line (cmake/run-cli-test.cmake)
+    function(testrig_cli_test name plugin expect_exit args expect)
+        add_test(NAME ${name}
+                 COMMAND "${CMAKE_COMMAND}"
+                         "-DCLI=$<TARGET_FILE:TestRigCli>"
+                         "-DPLUGIN=$<TARGET_FILE_DIR:${plugin}>/VST3/${plugin}.vst3"
+                         "-DARGS=${args}"
+                         "-DEXPECT_EXIT=${expect_exit}"
+                         "-DEXPECT=${expect}"
+                         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/run-cli-test.cmake")
+        set_tests_properties(${name} PROPERTIES TIMEOUT 600)
+    endfunction()
+
+    testrig_cli_test(faultysynth-fails FaultySynth 1
+        "--step@@6@@--tail@@8" "^OVERALL: FAIL")
+    testrig_cli_test(faultysynth-honest-denormals-pass FaultySynth 0
+        "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0" "^Denormals \\[PASS\\]")
+    testrig_cli_test(faultysynth-state-restored FaultySynth 0
+        "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0@@--set@@Not saved=1"
+        "^OVERALL: PASS@@didn't bring back: Not saved \\(High -> Low\\)@@^After the run: Denormal trap = Off@@^After the run: Not saved = High@@^    Not saved = High  \\(default Low\\)")
+    testrig_cli_test(faultyfx-fails FaultyFX 1
+        "--step@@6@@--tail@@8" "^OVERALL: FAIL")
+    testrig_cli_test(faultyfx-honest-passes FaultyFX 0
+        "--only@@aliasing,denormals@@--step@@6@@--tail@@8@@--set@@Drive=0@@--set@@Denormal trap=0" "^OVERALL: PASS")
+    testrig_cli_test(faultyfx-latency-lie-warns FaultyFX 0
+        "--only@@response@@--set@@Drive=0@@--set@@Denormal trap=0" "^Response  \\[WARN\\]")
+    testrig_cli_test(faultyfx-lowpass-passes FaultyFX 0
+        "--only@@response@@--set@@Drive=0@@--set@@Denormal trap=0@@--set@@Latency lie=0@@--set@@Tone=0.5" "^Response  \\[PASS\\]")
 endif()

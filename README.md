@@ -23,6 +23,10 @@ JUCE_DIR=../SimpleDaw/build/_deps/juce-src ./build.sh   # reuse SimpleDaw's JUCE
 The same layout as SimpleDaw: CMake, JUCE 8.0.10 (fetched once), the same
 JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
 
+`ctest --test-dir build -C Release --output-on-failure` runs the same checks
+as `--test` (the analysis unit tests and the FaultySynth/FaultyFX checks), on
+macOS and Windows. On Windows, see [Windows](#windows).
+
 ## Using it
 
 1. **Pick an instrument or an effect** on the left: they are on separate
@@ -102,12 +106,13 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
   (log), one line per sample rate. Pick the channel, smoothing (none, 1/12,
   1/6 or 1/3 octave) and whether to unwrap the phase. Hover for values.
 
+The report names the processor the denormal CPU figures were measured on.
 **On Apple Silicon** denormal arithmetic is cheap in hardware, so the CPU
 comparison understates what an Intel Mac or a Windows PC would pay. The FTZ
 on/off output comparison does not depend on the CPU, and it is what flags a
 missing `ScopedNoDenormals`. Rosetta translates the x86 code to ARM, so it
-is unlikely to reproduce Intel's timing either. Run `TestRigCli` on the PC
-for real x86 numbers.
+is unlikely to reproduce Intel's timing either. Run the Windows build (or
+`TestRigCli.exe`) on a PC for real x86 numbers.
 
 ## Command line
 
@@ -165,3 +170,68 @@ The app icon (a flask, one wave in, rainbow waves out) is `Resources/TestRigIcon
 ## Installer
 
 `installer/build-installer.sh` builds a signed, notarised `.pkg` (TestRig.app to /Applications, TestRigCli to /usr/local/bin). See `installer/README.md`.
+
+`installer/publish-release.sh` publishes it as a GitHub Release and starts the
+Windows build for the same tag (see below and `installer/README.md`).
+
+## Windows
+
+TestRig builds on Windows (x64) from the same source, hosting **VST3 only**:
+Audio Units are macOS-only. GitHub Actions builds it; there is no Windows
+machine in the loop yet.
+
+**GitHub Actions**
+
+- `.github/workflows/build.yml`: on every push to `main`, every pull request,
+  and by hand (Actions > Build > Run workflow). The Windows job configures,
+  builds Release, runs `ctest` and uploads **TestRig-windows** (TestRig.exe,
+  TestRigCli.exe, README-windows.txt, README.md) as an artifact: Actions > the
+  run > Artifacts. The macOS job runs only when started by hand, since the Mac
+  is built and tested locally (the repository is public, so Actions minutes
+  are free either way: put the Mac job on every push if you'd like that).
+- `.github/workflows/windows-release.yml`: started by `publish-release.sh`
+  after it creates a release, or by hand with a tag. It checks out the tag,
+  checks the tag matches `APP_VERSION`, builds, runs `ctest`, and attaches
+  `TestRig-<version>-windows-x64.zip` and its `.sha256` to that release.
+
+Both cache JUCE (keyed on its version) and hand it to FetchContent with
+`FETCHCONTENT_SOURCE_DIR_JUCE`.
+
+**On a PC with Visual Studio 2022** (and CMake):
+
+```bat
+setup-vs.bat
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+`setup-vs.bat` configures for Visual Studio x64 into `build\`; extra arguments
+go to CMake (`setup-vs.bat -DJUCE_DIR=C:\src\JUCE`). The app is
+`build\TestRig_artefacts\Release\TestRig.exe`.
+
+**CMake choices for Windows, and why**
+
+- **Static C++ runtime** (`CMAKE_MSVC_RUNTIME_LIBRARY` MultiThreaded): the exe
+  runs on a PC without the Visual C++ Redistributable.
+- **No `/arch:AVX` or `/arch:AVX2`**: MSVC's default x64 baseline runs on old
+  PCs; an AVX build crashes on a processor without it.
+- **VST3 only** (`JUCE_PLUGINHOST_AU=0`); no CoreAudioKit, no signing, no
+  universal binary: those are inside `if(APPLE)` or apply to the Mac only.
+- **No plug-in copy after build**: FaultySynth and FaultyFX stay in the build
+  folder (copying into `Common Files\VST3` needs admin rights); the tests load
+  them from there.
+- The `-Wno-deprecated-declarations` and `-ffile-prefix-map` flags are
+  Clang/GCC-only and are skipped under MSVC.
+
+**Running it on a PC**: unzip anywhere and run TestRig.exe (see
+`installer/windows/README-windows.txt`, which goes in the zip). It isn't code
+signed on Windows, so SmartScreen warns: More info > Run anyway. Scan finds
+VST3s in `C:\Program Files\Common Files\VST3` and
+`%LOCALAPPDATA%\Programs\Common\VST3`.
+
+**Not yet tested**: everything that needs a real PC. Only GitHub's runner has
+built it and run the tests (and not until the first Actions run). Untested:
+the GUI on Windows (DPI scaling, the file choosers), scanning and loading
+third-party VST3s, a plug-in crash during a scan, PDF/Export to a Windows
+folder, and the denormal timings on a real x86 PC. There is no Windows
+installer or code signing.

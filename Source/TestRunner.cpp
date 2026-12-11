@@ -682,9 +682,12 @@ void TestRunner::runDenormals (DenormalResult& r)
     r.blockSize = bs;
     r.noteOnSeconds = 1.0;
     r.noteOffSeconds = 2.0;
-   #if JUCE_ARM
+   #if JUCE_ARM && JUCE_MAC
     r.appleSilicon = true;
    #endif
+    r.cpu = SystemStats::getCpuModel().trim();
+    if (r.cpu.isEmpty())
+        r.cpu = SystemStats::getCpuVendor().trim();
 
     const int64 total = (int64) ((r.noteOffSeconds + settings.denormalTailSeconds) * sr);
 
@@ -835,9 +838,20 @@ void TestRunner::runDenormals (DenormalResult& r)
         }
     }
 
+    // what the CPU figures mean depends on the processor they were measured on
+    const String on = r.cpu.isNotEmpty() ? " (" + r.cpu + ")" : String();
     if (r.appleSilicon)
-        f.add ("[info] Measured on Apple Silicon, where denormal arithmetic costs little in hardware: the CPU figures "
+        f.add ("[info] Measured on Apple Silicon" + on + ", where denormal arithmetic costs little in hardware: the CPU figures "
                "understate the cost on Intel Macs and Windows PCs. The FTZ on/off output comparison is unaffected.");
+   #if JUCE_INTEL
+    else
+        f.add ("[info] Measured on an x86-64 processor" + on + ", where denormal arithmetic is slow in hardware: the CPU figures "
+               "show the cost on this machine, and differ from one processor to another. The FTZ on/off output comparison is unaffected.");
+   #elif JUCE_ARM
+    else
+        f.add ("[info] Measured on an ARM processor" + on + ": the CPU figures show the cost on this machine and "
+               "understate it on x86-64 PCs and Intel Macs. The FTZ on/off output comparison is unaffected.");
+   #endif
 
     r.verdict = v;
     r.summary = r.findings.isEmpty() ? String() : r.findings[0].fromFirstOccurrenceOf ("] ", false, false);

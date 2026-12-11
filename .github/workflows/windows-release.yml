@@ -1,0 +1,87 @@
+# Build the Windows zip for a release and attach it to that release.
+#
+# Started by installer/publish-release.sh once it has created the GitHub
+# release (gh workflow run windows-release.yml --ref v<version> -f tag=v<version>),
+# or by hand: Actions > Windows release > Run workflow, with the tag.
+# It builds the tagged commit, so the zip and the Mac .pkg come from the same
+# source. Re-running it replaces the zip (--clobber).
+name: Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.2"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  JUCE_VERSION: 8.0.10
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Check the tag matches the version
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version="$(sed -n 's/^set(APP_VERSION[[:space:]]*"\([^"]*\)").*/\1/p' CMakeLists.txt)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::$TAG is not this commit's version (APP_VERSION $version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache JUCE
+        id: juce-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/juce-${{ env.JUCE_VERSION }}
+          key: juce-${{ env.JUCE_VERSION }}-${{ runner.os }}
+      - name: Fetch JUCE
+        if: steps.juce-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/juce-$JUCE_VERSION"
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -A x64 "-DFETCHCONTENT_SOURCE_DIR_JUCE=$RUNNER_TEMP/juce-$JUCE_VERSION"
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dir="TestRig-$VERSION-windows-x64"
+          mkdir -p "dist/$dir"
+          cp build/TestRig_artefacts/Release/TestRig.exe \
+             build/TestRigCli_artefacts/Release/TestRigCli.exe \
+             installer/windows/README-windows.txt "dist/$dir/"
+          cd dist
+          7z a -tzip "$dir.zip" "$dir" > /dev/null
+          sha256sum "$dir.zip" > "$dir.zip.sha256"
+          cat "$dir.zip.sha256"
+
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          zip="dist/TestRig-$VERSION-windows-x64.zip"
+          gh release upload "$TAG" "$zip" "$zip.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/TestRig-$VERSION-windows-x64.zip"

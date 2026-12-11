@@ -106,6 +106,16 @@ as Notarized Developer ID, with its SHA-256 in
 `installer/release-notes-<version>.md`. It refuses if the tag or release
 already exists. The tag goes on the commit the package was built from
 (`.built-from`), or, if that build had uncommitted changes such as the
-version bump, the last commit that touched the build's inputs;
+version bump, the commit that set `APP_VERSION` to this version;
 `--commit <sha>` overrides. The `.pkg` is a release asset: it appears under
 Releases, not in the repository's files.
+
+After creating the release it starts `.github/workflows/windows-release.yml`
+on the tag (`gh workflow run windows-release.yml --ref v<version> -f tag=v<version>`),
+waits for it with `gh run watch`, and prints the URL of
+`TestRig-<version>-windows-x64.zip`, which the workflow attaches to the same
+release. The workflow builds the tagged commit, so that commit must contain
+the workflow: the script refuses before doing anything if it doesn't.
+`--no-windows` publishes the Mac `.pkg` only. If the Windows build fails, the
+Mac release is already out; the script prints the log command and how to run
+the workflow again for the same tag.
