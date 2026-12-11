@@ -1,0 +1,107 @@
+#!/bin/sh
+#-----------------------------------------------------------------------------
+# Build TestRig
+#
+#   ./build.sh                 configure + build Release, then open the app
+#   ./build.sh --no-open       build only
+#   ./build.sh --debug         Debug build
+#   ./build.sh --xcode         generate build-xcode/TestRig.xcodeproj and open it
+#   ./build.sh --test          build, run the analysis unit tests, then run the
+#                              command-line tests against FaultySynth (the
+#                              deliberately broken instrument): they must FAIL
+#   ./build.sh --clean         throw away build/ first
+#
+#   JUCE_DIR=/path/to/JUCE ./build.sh    use a JUCE checkout you already have,
+#       e.g. JUCE_DIR=../SimpleDaw/build/_deps/juce-src (otherwise JUCE 8.0.10
+#       is fetched once into build/_deps)
+#-----------------------------------------------------------------------------
+set -e
+cd "$(dirname "$0")"
+
+CONFIG=Release
+OPEN=1
+XCODE=0
+TEST=0
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--debug)   CONFIG=Debug ;;
+		--no-open) OPEN=0 ;;
+		--xcode)   XCODE=1 ;;
+		--clean)   rm -rf build build-xcode ;;
+		--test)    TEST=1; OPEN=0 ;;
+		*) echo "unknown option: $1"; exit 1 ;;
+	esac
+	shift
+done
+
+if ! command -v cmake >/dev/null 2>&1; then
+	echo "error: cmake not found. Install it with:  brew install cmake"
+	exit 1
+fi
+if [ "$(uname)" = "Darwin" ] && ! xcode-select -p >/dev/null 2>&1; then
+	echo "error: no Xcode command-line tools. Install them with:  xcode-select --install"
+	exit 1
+fi
+
+# A build folder made somewhere else (the project was moved) is refused by CMake
+for d in build build-xcode; do
+	if [ -f "$d/CMakeCache.txt" ]; then
+		made_in=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$d/CMakeCache.txt")
+		if [ -n "$made_in" ] && [ "$made_in" != "$(pwd)" ] && [ "$made_in" != "$(pwd -P)" ]; then
+			echo "Note: $d/ was made for $made_in - starting it afresh"
+			rm -rf "$d"
+		fi
+	fi
+done
+
+EXTRA=""
+[ -n "$JUCE_DIR" ] && EXTRA="-DJUCE_DIR=$JUCE_DIR"
+
+if [ "$XCODE" = 1 ]; then
+	cmake -B build-xcode -G Xcode $EXTRA
+	open build-xcode/TestRig.xcodeproj
+	exit 0
+fi
+
+GEN="Unix Makefiles"
+command -v ninja >/dev/null 2>&1 && GEN="Ninja"
+
+# shellcheck disable=SC2086
+cmake -B build -G "$GEN" -DCMAKE_BUILD_TYPE=$CONFIG $EXTRA
+cmake --build build --config $CONFIG --parallel
+
+if [ "$(uname)" = "Darwin" ]; then
+	APP="build/TestRig_artefacts/$CONFIG/TestRig.app"
+else
+	APP="build/TestRig_artefacts/$CONFIG/TestRig"
+fi
+CLI="build/TestRigCli_artefacts/$CONFIG/TestRigCli"
+FAULTY="build/FaultySynth_artefacts/$CONFIG/VST3/FaultySynth.vst3"
+echo
+echo "Built: $APP"
+echo "       $CLI"
+
+if [ "$TEST" = 1 ]; then
+	echo
+	echo "== Analysis unit tests =="
+	"build/TestRigAnalysisTests_artefacts/$CONFIG/TestRigAnalysisTests"
+
+	echo
+	echo "== FaultySynth: every test should FAIL =="
+	set +e
+	"$CLI" "$FAULTY" --step 6 --tail 8
+	code=$?
+	set -e
+	if [ "$code" != 1 ]; then echo "expected FAIL (exit 1), got exit $code"; exit 1; fi
+
+	echo
+	echo "== FaultySynth with its faults switched off: denormals should PASS =="
+	"$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" | grep -E "^Denormals"
+	echo
+	echo "All good."
+fi
+
+if [ "$OPEN" = 1 ] && [ "$(uname)" = "Darwin" ]; then
+	open "$APP"
+fi

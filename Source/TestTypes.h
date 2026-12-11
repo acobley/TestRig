@@ -1,0 +1,145 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <vector>
+
+//==============================================================================
+/** Everything a test run produces. Plain data: the runner fills it on its
+    worker thread, then hands the finished report to the message thread, and
+    the views only ever read it.
+*/
+enum class Verdict { notRun, pass, warn, fail };
+
+inline juce::String verdictName (Verdict v)
+{
+    switch (v)
+    {
+        case Verdict::pass: return "PASS";
+        case Verdict::warn: return "WARN";
+        case Verdict::fail: return "FAIL";
+        case Verdict::notRun: break;
+    }
+    return "not run";
+}
+
+inline Verdict worst (Verdict a, Verdict b) { return (int) a > (int) b ? a : b; }
+
+//==============================================================================
+struct TestSettings
+{
+    std::vector<double> sampleRates { 44100.0, 96000.0 };
+    int blockSize = 512;
+
+    // Aliasing sweep
+    int lowNote = 36, highNote = 108, noteStep = 1;
+    int velocity = 100;
+    float aliasWarnDbc = -60.0f;     // worst non-harmonic spur, relative to the strongest harmonic
+    float aliasFailDbc = -40.0f;
+
+    // Denormals
+    double denormalTailSeconds = 20.0;
+
+    // NaN/Inf
+    int maxParameters = 256;         // parameters tried at their extremes
+
+    bool runAliasing = true, runDenormals = true, runNaN = true;
+};
+
+//==============================================================================
+struct AliasNote
+{
+    int note = 0;
+    double expectedF0 = 0, measuredF0 = 0;
+    bool silent = false;
+    float peakDbfs = -200.0f;
+    float worstSpurDbc = -200.0f;    // strongest non-harmonic peak, dB below the strongest harmonic
+    float worstSpurHz = 0.0f;
+    float inharmonicDbc = -200.0f;   // all non-harmonic power / harmonic power
+    std::vector<float> spectrumDb;   // power spectrum, dB relative to the strongest bin (numBins)
+    std::vector<int> spurBins;       // non-harmonic peaks within 80 dB of the top
+};
+
+struct AliasRate
+{
+    double sampleRate = 0;
+    int fftSize = 0;
+    std::vector<AliasNote> notes;
+
+    float binHz() const { return fftSize > 0 ? (float) (sampleRate / fftSize) : 0.0f; }
+};
+
+struct AliasResult
+{
+    Verdict verdict = Verdict::notRun;
+    juce::String summary;
+    std::vector<AliasRate> rates;
+};
+
+//==============================================================================
+struct DenormalRun
+{
+    bool hostFlushesToZero = false;
+    std::vector<float> blockMicros;     // processBlock time, per block
+    std::vector<float> blockPeak;       // |x| max over the block's output (linear)
+    std::vector<int> blockSubnormals;   // denormal samples in the block's output
+};
+
+struct DenormalResult
+{
+    Verdict verdict = Verdict::notRun;
+    juce::String summary;
+    juce::StringArray findings;
+
+    double sampleRate = 0;
+    int blockSize = 0;
+    double noteOnSeconds = 0, noteOffSeconds = 0;
+
+    DenormalRun plain, repeat, flushed;   // FTZ off, FTZ off again (determinism), FTZ on
+
+    float silentMicros = 0;     // median block time before any note
+    float tailMicros = 0;       // median over the last quarter of the tail, FTZ off
+    float tailMicrosFTZ = 0;    // the same with the host flushing denormals
+    juce::int64 subnormalOutputSamples = 0;
+    float finalPeak = 0;
+    double silentAfterSeconds = -1;     // first time the output is exactly 0 from then on (-1: never)
+    bool deterministic = true;          // two FTZ-off runs gave identical output
+    double ftzDivergesAtSeconds = -1;   // first sample where FTZ on/off outputs differ (-1: never)
+    bool appleSilicon = false;
+};
+
+//==============================================================================
+struct NaNCase
+{
+    juce::String group, name;
+    Verdict verdict = Verdict::notRun;
+    juce::String detail;
+    float peak = 0;
+    int parameterIndex = -1;    // for the parameter matrix
+    int extreme = -1;           // 0 = minimum, 1 = maximum
+};
+
+struct NaNResult
+{
+    Verdict verdict = Verdict::notRun;
+    juce::String summary;
+    std::vector<NaNCase> cases;
+    juce::StringArray parameterNames;
+    juce::int64 samplesChecked = 0;
+};
+
+//==============================================================================
+struct TestReport
+{
+    juce::PluginDescription plugin;
+    TestSettings settings;
+    juce::Time started;
+    double secondsTaken = 0;
+    bool cancelled = false;
+    juce::String error;
+
+    AliasResult aliasing;
+    DenormalResult denormals;
+    NaNResult nan;
+
+    Verdict overall() const { return worst (worst (aliasing.verdict, denormals.verdict), nan.verdict); }
+};

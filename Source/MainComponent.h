@@ -1,0 +1,85 @@
+#pragma once
+
+#include "PluginPicker.h"
+#include "Views.h"
+#include "TestRunner.h"
+
+//==============================================================================
+/** The window's content: instrument list and settings on the left, result
+    tabs on the right. Owns the loaded plug-in (one at a time) and the run.
+*/
+class MainComponent final : public juce::Component,
+                            private juce::Timer
+{
+public:
+    MainComponent();
+    ~MainComponent() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    /** TestRig <plugin.vst3> [--export <folder>] [--quit]: load that plug-in
+        and run the tests straight away (with the saved settings); then
+        optionally save the report and quit. */
+    void runFromCommandLine (const juce::StringArray& args);
+
+private:
+    class RunThread;
+    class EditorWindow;
+
+    Theme::LookAndFeel lookAndFeel;
+    juce::ApplicationProperties properties;
+    juce::AudioPluginFormatManager formats;
+    juce::KnownPluginList known;
+    std::unique_ptr<PluginPicker> picker;
+
+    // the loaded instrument
+    std::unique_ptr<juce::AudioPluginInstance> instance;
+    juce::PluginDescription description;
+    std::unique_ptr<EditorWindow> editorWindow;
+
+    // settings
+    juce::Label settingsTitle, ratesLabel, blockLabel, notesLabel, toLabel, stepLabel, tailLabel, testsLabel;
+    juce::OwnedArray<juce::ToggleButton> rateButtons;
+    juce::ComboBox blockBox, lowNoteBox, highNoteBox, stepBox, tailBox;
+    juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" };
+
+    juce::TextButton editButton { "Edit patch..." }, runButton { "Run Tests" }, stopButton { "Stop" }, exportButton { "Export Report..." };
+    double progress = 0;
+    juce::ProgressBar progressBar { progress };
+    juce::Label statusLabel, loadedLabel;
+
+    // results
+    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+    SummaryView summaryView;
+    AliasView aliasView;
+    DenormalView denormalView;
+    NaNView nanView;
+    juce::TextEditor logView;
+
+    std::unique_ptr<RunThread> run;
+    std::shared_ptr<const TestReport> lastReport;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::TooltipWindow tooltips { this, 600 };
+
+    void choose (const juce::PluginDescription&);
+    void unload();
+    void openEditor();
+    void startRun();
+    void finishRun();
+    void exportReport();
+    void exportTo (juce::File folder);
+    juce::File exportAfterRun;
+    bool quitAfterRun = false;
+    void appendLog (const juce::String&);
+    void updateButtons();
+
+    TestSettings readSettings() const;
+    void saveSettings();
+    void loadSettings();
+    void saveKnownList();
+
+    void timerCallback() override;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
+};

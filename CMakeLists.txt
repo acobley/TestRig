@@ -1,0 +1,150 @@
+cmake_minimum_required(VERSION 3.22)
+
+#-----------------------------------------------------------------------------
+# TestRig - tests a VST3 instrument for aliasing, denormals and NaN/Inf, and
+# draws the results. Same layout as SimpleDaw: JUCE 8.0.10, fetched once.
+#-----------------------------------------------------------------------------
+set(APP_NAME        "TestRig")
+set(APP_VERSION     "0.1.0")
+set(COMPANY_NAME    "AE Cobley")
+set(BUNDLE_ID       "com.aecobley.testrig")
+
+# Universal (arm64 + x86_64) for macOS 11+, set BEFORE project() (see SimpleDaw
+# for why), so it runs on an Intel Mac too.
+if(CMAKE_HOST_APPLE)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS" FORCE)
+    endif()
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary" FORCE)
+    endif()
+endif()
+
+project(TestRig VERSION ${APP_VERSION} LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+option(TESTRIG_FIXTURE "Build FaultySynth, the deliberately broken instrument the tests are checked against" ON)
+
+#-----------------------------------------------------------------------------
+# JUCE: -DJUCE_DIR=/path/to/JUCE for a local checkout, else fetched.
+# (SimpleDaw's copy works: JUCE_DIR=../SimpleDaw/build/_deps/juce-src ./build.sh)
+#-----------------------------------------------------------------------------
+set(JUCE_DIR "" CACHE PATH "Path to a local JUCE checkout (optional)")
+if(JUCE_DIR)
+    add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
+    set(_juce_src "${JUCE_DIR}")
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG        8.0.10
+        GIT_SHALLOW    ON)
+    FetchContent_MakeAvailable(JUCE)
+    set(_juce_src "${juce_SOURCE_DIR}")
+endif()
+
+# JUCE's VST3 MIDI CC mapping bug (cmake/patch-juce.cmake, as in SimpleDaw)
+execute_process(COMMAND "${CMAKE_COMMAND}" -DJUCE_SRC=${_juce_src} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce.cmake")
+
+foreach(ext cpp mm)
+    set_source_files_properties(
+        "${_juce_src}/modules/juce_audio_processors/juce_audio_processors.${ext}"
+        PROPERTIES COMPILE_OPTIONS "-Wno-deprecated-declarations")
+endforeach()
+
+# The engine: hosting, the three tests and the analysis. No GUI.
+set(ENGINE_SOURCES
+    Source/TestRunner.cpp
+    Source/HarmonicAnalysis.cpp
+    Source/ReportText.cpp)
+
+set(HOST_DEFINITIONS
+    JUCE_PLUGINHOST_VST3=1
+    $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0)
+
+#-----------------------------------------------------------------------------
+# The app
+#-----------------------------------------------------------------------------
+juce_add_gui_app(TestRig
+    PRODUCT_NAME    "${APP_NAME}"
+    VERSION         ${APP_VERSION}
+    COMPANY_NAME    "${COMPANY_NAME}"
+    BUNDLE_ID       ${BUNDLE_ID})
+
+target_sources(TestRig PRIVATE
+    ${ENGINE_SOURCES}
+    Source/Main.cpp
+    Source/MainComponent.cpp
+    Source/PluginPicker.cpp
+    Source/Theme.cpp
+    Source/SummaryView.cpp
+    Source/AliasView.cpp
+    Source/DenormalView.cpp
+    Source/NaNView.cpp)
+
+target_compile_definitions(TestRig PRIVATE
+    ${HOST_DEFINITIONS}
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:TestRig,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:TestRig,JUCE_VERSION>")
+
+target_link_libraries(TestRig PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_dsp
+    juce::juce_gui_extra
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags)
+
+#-----------------------------------------------------------------------------
+# TestRigCli: the same tests, from a terminal or a script
+#-----------------------------------------------------------------------------
+juce_add_console_app(TestRigCli PRODUCT_NAME "TestRigCli")
+target_sources(TestRigCli PRIVATE ${ENGINE_SOURCES} tools/TestRigCli.cpp)
+target_compile_definitions(TestRigCli PRIVATE ${HOST_DEFINITIONS})
+target_link_libraries(TestRigCli PRIVATE
+    juce::juce_audio_processors
+    juce::juce_dsp
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+
+#-----------------------------------------------------------------------------
+# Unit tests of the analysis, on synthetic signals
+#-----------------------------------------------------------------------------
+juce_add_console_app(TestRigAnalysisTests PRODUCT_NAME "TestRigAnalysisTests")
+target_sources(TestRigAnalysisTests PRIVATE Source/HarmonicAnalysis.cpp tests/AnalysisTests.cpp)
+target_compile_definitions(TestRigAnalysisTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(TestRigAnalysisTests PRIVATE
+    juce::juce_audio_processors
+    juce::juce_dsp
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+
+#-----------------------------------------------------------------------------
+# FaultySynth: a VST3 instrument with switchable faults (tests/FaultySynth)
+#-----------------------------------------------------------------------------
+if(TESTRIG_FIXTURE)
+    juce_add_plugin(FaultySynth
+        COMPANY_NAME        "${COMPANY_NAME}"
+        PLUGIN_MANUFACTURER_CODE Aeco
+        PLUGIN_CODE         Ftsy
+        IS_SYNTH            TRUE
+        NEEDS_MIDI_INPUT    TRUE
+        FORMATS             VST3
+        PRODUCT_NAME        "FaultySynth"
+        COPY_PLUGIN_AFTER_BUILD FALSE)
+    target_sources(FaultySynth PRIVATE tests/FaultySynth/FaultySynth.cpp)
+    target_compile_definitions(FaultySynth PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(FaultySynth PRIVATE
+        juce::juce_audio_utils
+        PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+endif()

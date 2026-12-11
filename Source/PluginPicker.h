@@ -1,0 +1,63 @@
+#pragma once
+
+#include "Theme.h"
+#include <atomic>
+
+//==============================================================================
+/** The instrument list: the VST3 instruments in the known-plug-in list,
+    a search box, Scan (the standard VST3 folders) and Add (one .vst3 bundle,
+    e.g. straight out of a build folder, without installing it).
+
+    A plug-in that crashes the scan is noted in the dead-man's-pedal file and
+    skipped the next time, so a relaunch carries on past it.
+*/
+class PluginPicker final : public juce::Component,
+                           private juce::ListBoxModel,
+                           private juce::Thread,
+                           private juce::Timer,
+                           private juce::ChangeListener
+{
+public:
+    PluginPicker (juce::AudioPluginFormatManager&, juce::KnownPluginList&, juce::File deadMansPedal);
+    ~PluginPicker() override;
+
+    std::function<void (const juce::PluginDescription&)> onChoose;
+    std::function<void()> onListChanged;   // save it
+
+    void scan();
+    void addFile();
+    void select (const juce::String& fileOrIdentifier);
+
+    void resized() override;
+    void paintOverChildren (juce::Graphics&) override;
+
+private:
+    juce::AudioPluginFormatManager& formats;
+    juce::KnownPluginList& known;
+    const juce::File deadMansPedal;
+
+    juce::Array<juce::PluginDescription> shown;
+    juce::TextEditor search;
+    juce::ListBox list { "Instruments", this };
+    juce::TextButton scanButton { "Scan" }, addButton { "Add .vst3..." };
+    double progress = 0;
+    juce::ProgressBar progressBar { progress };
+    juce::Label scanLabel;
+
+    std::atomic<double> threadProgress { 0.0 };
+    std::atomic<bool> scanning { false };
+    juce::CriticalSection nameLock;
+    juce::String scanningName;
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    void refresh();
+    juce::AudioPluginFormat* vst3() const;
+
+    int getNumRows() override { return shown.size(); }
+    void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
+    void selectedRowsChanged (int row) override;
+
+    void run() override;
+    void timerCallback() override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
+};

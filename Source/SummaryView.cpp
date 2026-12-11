@@ -1,0 +1,154 @@
+#include "Views.h"
+
+using namespace juce;
+
+void ReportView::paintEmpty (Graphics& g, const String& what) const
+{
+    g.fillAll (Theme::page);
+    g.setColour (Theme::inkDim);
+    g.setFont (Theme::font (15.0f));
+    g.drawFittedText (what, getLocalBounds().reduced (40), Justification::centred, 4);
+}
+
+//==============================================================================
+SummaryView::SummaryView()
+{
+    setMouseCursor (MouseCursor::NormalCursor);
+}
+
+void SummaryView::setReport (std::shared_ptr<const TestReport> r)
+{
+    report = std::move (r);
+    repaint();
+}
+
+void SummaryView::paint (Graphics& g)
+{
+    if (report == nullptr)
+    {
+        paintEmpty (g, "Pick an instrument on the left and press Run Tests.\n\n"
+                       "Tip: test a plain patch (one oscillator, filter open, no unison, chorus or noise): "
+                       "anything that isn't a harmonic of the note counts against the aliasing test.");
+        return;
+    }
+
+    g.fillAll (Theme::page);
+    auto r = getLocalBounds().toFloat().reduced (24, 20);
+
+    // Header
+    g.setColour (Theme::ink);
+    g.setFont (Theme::font (24.0f, true));
+    g.drawText (report->plugin.name, r.removeFromTop (32), Justification::centredLeft);
+
+    g.setColour (Theme::inkDim);
+    g.setFont (Theme::font (13.5f));
+    String sub = report->plugin.manufacturerName + "  -  " + report->plugin.pluginFormatName + " " + report->plugin.version
+               + "  -  " + report->started.toString (true, true) + "  -  " + String (report->secondsTaken, 1) + " s";
+    if (report->cancelled) sub << "  -  STOPPED before the end: results are partial";
+    g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
+    g.drawText (report->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
+
+    r.removeFromTop (14);
+    auto overallRow = r.removeFromTop (40);
+    g.setColour (Theme::ink);
+    g.setFont (Theme::font (16.0f, true));
+    g.drawText ("Overall", overallRow.removeFromLeft (80), Justification::centredLeft);
+    Theme::drawBadge (g, overallRow.removeFromLeft (120).reduced (0, 4), report->overall(), 15.0f);
+
+    if (report->error.isNotEmpty())
+    {
+        g.setColour (Theme::critical);
+        g.drawFittedText (report->error, r.removeFromTop (60).toNearestInt(), Justification::topLeft, 3);
+        return;
+    }
+
+    r.removeFromTop (18);
+
+    // Three cards
+    struct Card { String title, question; Verdict v; String summary; StringArray lines; };
+    Card c[3];
+
+    c[0] = { "Aliasing", "Does the instrument make energy that isn't a harmonic of the note?", report->aliasing.verdict, report->aliasing.summary, {} };
+    for (size_t i = 0; i < report->aliasing.rates.size(); ++i)
+    {
+        auto& rate = report->aliasing.rates[i];
+        float worstDbc = -200; int note = 0;
+        for (auto& n : rate.notes) if (! n.silent && n.worstSpurDbc > worstDbc) { worstDbc = n.worstSpurDbc; note = n.note; }
+        c[0].lines.add (String (rate.sampleRate / 1000.0, 1) + " kHz:  worst " + String (worstDbc, 1) + " dBc on "
+                        + MidiMessage::getMidiNoteName (note, true, true, 4));
+    }
+
+    c[1] = { "Denormals", "Does it slow down, or leave tiny values behind, once a note dies away?", report->denormals.verdict, report->denormals.summary, {} };
+    if (report->denormals.verdict != Verdict::notRun)
+    {
+        auto& d = report->denormals;
+        c[1].lines.add ("Tail block, FTZ off/on:  " + String (d.tailMicros, 0) + " / " + String (d.tailMicrosFTZ, 0) + " us");
+        c[1].lines.add ("Denormal samples in output:  " + String (d.subnormalOutputSamples));
+        c[1].lines.add (d.silentAfterSeconds >= 0 ? "Silent " + String (d.silentAfterSeconds - d.noteOffSeconds, 2) + " s after note-off"
+                                                  : String ("Never reaches exact silence"));
+    }
+
+    c[2] = { "NaN / Inf", "Does any output sample ever stop being a number?", report->nan.verdict, report->nan.summary, {} };
+    if (report->nan.verdict != Verdict::notRun)
+    {
+        int f = 0, w = 0, p = 0;
+        for (auto& k : report->nan.cases) { if (k.verdict == Verdict::fail) ++f; else if (k.verdict == Verdict::warn) ++w; else ++p; }
+        c[2].lines.add (String (p) + " cases clean,  " + String (w) + " blew up,  " + String (f) + " NaN/Inf");
+        c[2].lines.add (String ((double) report->nan.samplesChecked / 1.0e6, 1) + " million samples checked");
+    }
+
+    const float gap = 16.0f;
+    const float w = (r.getWidth() - 2 * gap) / 3.0f;
+    const float h = jmin (320.0f, r.getHeight());
+
+    for (int i = 0; i < 3; ++i)
+    {
+        auto card = Rectangle<float> (r.getX() + i * (w + gap), r.getY(), w, h);
+        cards[i] = card;
+
+        g.setColour (hover == i ? Theme::raised : Theme::surface);
+        g.fillRoundedRectangle (card, 6.0f);
+        g.setColour (Theme::verdictColour (c[i].v));
+        g.fillRoundedRectangle (card.removeFromTop (4.0f), 2.0f);
+
+        auto in = card.reduced (16, 12);
+        auto top = in.removeFromTop (30);
+        g.setColour (Theme::ink);
+        g.setFont (Theme::font (19.0f, true));
+        g.drawText (c[i].title, top, Justification::centredLeft);
+        Theme::drawBadge (g, top.removeFromRight (92).reduced (0, 3), c[i].v);
+
+        g.setColour (Theme::inkDim);
+        g.setFont (Theme::font (12.5f));
+        g.drawFittedText (c[i].question, in.removeFromTop (34).toNearestInt(), Justification::topLeft, 2);
+
+        g.setColour (Theme::ink);
+        g.setFont (Theme::font (14.0f));
+        g.drawFittedText (c[i].v == Verdict::notRun ? String ("Not run.") : c[i].summary,
+                          in.removeFromTop (110).toNearestInt(), Justification::topLeft, 6, 1.0f);
+
+        g.setFont (Theme::mono (12.5f));
+        g.setColour (Theme::inkDim);
+        for (auto& l : c[i].lines)
+            g.drawText (l, in.removeFromTop (18), Justification::centredLeft);
+
+        g.setFont (Theme::font (12.0f));
+        g.setColour (Theme::series[0]);
+        g.drawText ("See the graphs  >", card.reduced (16, 10).removeFromBottom (18), Justification::centredRight);
+    }
+}
+
+void SummaryView::mouseMove (const MouseEvent& e)
+{
+    int h = -1;
+    for (int i = 0; i < 3; ++i) if (cards[i].contains (e.position)) h = i;
+    if (h != hover) { hover = h; repaint(); }
+    setMouseCursor (hover >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+}
+
+void SummaryView::mouseUp (const MouseEvent& e)
+{
+    for (int i = 0; i < 3; ++i)
+        if (cards[i].contains (e.position) && onOpenTab)
+            onOpenTab (i + 1);
+}

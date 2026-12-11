@@ -1,0 +1,578 @@
+#include "MainComponent.h"
+#include "ReportText.h"
+
+using namespace juce;
+
+namespace
+{
+    const double rateChoices[] { 44100.0, 48000.0, 88200.0, 96000.0 };
+    const int blockChoices[] { 32, 64, 128, 256, 512, 1024, 2048 };
+    const int stepChoices[] { 1, 2, 3, 4, 6, 12 };
+    const int tailChoices[] { 10, 20, 30, 60 };
+
+    void dimLabel (Label& l, const String& text)
+    {
+        l.setText (text, dontSendNotification);
+        l.setColour (Label::textColourId, Theme::inkDim);
+    }
+}
+
+//==============================================================================
+/** Runs the tests on a worker thread. The status and log go through a lock
+    to the message thread, which polls them. */
+class MainComponent::RunThread final : public Thread
+{
+public:
+    RunThread (AudioPluginInstance& p, const TestSettings& s, const PluginDescription& d)
+        : Thread ("TestRig run"),
+          runner (p, s,
+                  [this] (double f, const String& st) { fraction = f; const ScopedLock l (lock); status = st; },
+                  [this] (const String& line) { const ScopedLock l (lock); log.add (line); })
+    {
+        report = std::make_shared<TestReport>();
+        report->plugin = d;
+    }
+
+    ~RunThread() override
+    {
+        runner.stop();
+        stopThread (30000);
+    }
+
+    void run() override
+    {
+        runner.run (*report);
+        done = true;
+    }
+
+    void stop() { runner.stop(); }
+
+    TestRunner runner;
+    std::shared_ptr<TestReport> report;
+    std::atomic<double> fraction { 0.0 };
+    std::atomic<bool> done { false };
+    CriticalSection lock;
+    String status;
+    StringArray log;
+};
+
+//==============================================================================
+class MainComponent::EditorWindow final : public DocumentWindow
+{
+public:
+    EditorWindow (AudioPluginInstance& p, std::function<void()> closed)
+        : DocumentWindow (p.getName() + " - patch", Theme::surface, DocumentWindow::closeButton),
+          onClosed (std::move (closed))
+    {
+        AudioProcessorEditor* ed = p.hasEditor() ? p.createEditorIfNeeded() : nullptr;
+        if (ed == nullptr)
+            ed = new GenericAudioProcessorEditor (p);
+
+        setUsingNativeTitleBar (true);
+        setContentOwned (ed, true);
+        setResizable (ed->isResizable(), false);
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+    }
+
+    void closeButtonPressed() override { if (onClosed) onClosed(); }
+
+private:
+    std::function<void()> onClosed;
+};
+
+//==============================================================================
+MainComponent::MainComponent()
+{
+    setLookAndFeel (&lookAndFeel);
+    LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+
+    PropertiesFile::Options o;
+    o.applicationName = "TestRig";
+    o.filenameSuffix = ".settings";
+    o.folderName = "TestRig";
+    o.osxLibrarySubFolder = "Application Support";
+    properties.setStorageParameters (o);
+
+    formats.addDefaultFormats();
+
+    if (auto xml = properties.getUserSettings()->getXmlValue ("knownPlugins"))
+        known.recreateFromXml (*xml);
+
+    const auto pedal = properties.getUserSettings()->getFile().getSiblingFile ("RecentlyCrashedPluginsList");
+    picker = std::make_unique<PluginPicker> (formats, known, pedal);
+    picker->onChoose = [this] (const PluginDescription& d) { choose (d); };
+    picker->onListChanged = [this] { saveKnownList(); };
+    addAndMakeVisible (*picker);
+
+    // ---- settings
+    settingsTitle.setText ("Settings", dontSendNotification);
+    settingsTitle.setFont (Theme::font (15.0f, true));
+    addAndMakeVisible (settingsTitle);
+
+    for (auto* l : { &ratesLabel, &blockLabel, &notesLabel, &toLabel, &stepLabel, &tailLabel, &testsLabel })
+        addAndMakeVisible (l);
+    dimLabel (ratesLabel, "Sample rates");
+    dimLabel (blockLabel, "Block size");
+    dimLabel (notesLabel, "Sweep notes");
+    dimLabel (toLabel, "to");
+    dimLabel (stepLabel, "every");
+    dimLabel (tailLabel, "Denormal tail");
+    dimLabel (testsLabel, "Tests");
+    toLabel.setJustificationType (Justification::centred);
+    stepLabel.setJustificationType (Justification::centred);
+
+    for (double r : rateChoices)
+    {
+        auto* b = rateButtons.add (new ToggleButton (String (r / 1000.0, 1)));
+        b->setTooltip ("Run the aliasing sweep at " + String (r) + " Hz. The first one ticked is also used for the other two tests.");
+        b->onClick = [this] { updateButtons(); };
+        addAndMakeVisible (b);
+    }
+
+    for (int b : blockChoices) blockBox.addItem (String (b), b);
+    for (int n = 12; n <= 120; ++n)
+    {
+        lowNoteBox.addItem (MidiMessage::getMidiNoteName (n, true, true, 4), n);
+        highNoteBox.addItem (MidiMessage::getMidiNoteName (n, true, true, 4), n);
+    }
+    for (int s : stepChoices) stepBox.addItem (s == 1 ? "semitone" : String (s) + " semitones", s);
+    for (int t : tailChoices) tailBox.addItem (String (t) + " s", t);
+
+    for (auto* c : { &blockBox, &lowNoteBox, &highNoteBox, &stepBox, &tailBox })
+        addAndMakeVisible (c);
+
+    for (auto* t : { &aliasToggle, &denormalToggle, &nanToggle })
+    {
+        t->onClick = [this] { updateButtons(); };
+        addAndMakeVisible (t);
+    }
+
+    loadSettings();
+
+    editButton.setTooltip ("Open the instrument's editor to set up the patch to test. Tests use the patch as it is when you press Run.");
+    editButton.onClick = [this] { openEditor(); };
+    runButton.setColour (TextButton::buttonColourId, Theme::series[0]);
+    runButton.onClick = [this] { startRun(); };
+    stopButton.onClick = [this] { if (run != nullptr) { run->stop(); stopButton.setEnabled (false); } };
+    exportButton.setTooltip ("Save the graphs (PNG), a text summary and CSV data to a folder");
+    exportButton.onClick = [this] { exportReport(); };
+    for (auto* b : { &editButton, &runButton, &stopButton, &exportButton })
+        addAndMakeVisible (b);
+
+    addAndMakeVisible (progressBar);
+    statusLabel.setColour (Label::textColourId, Theme::inkDim);
+    statusLabel.setMinimumHorizontalScale (0.6f);
+    addAndMakeVisible (statusLabel);
+    loadedLabel.setColour (Label::textColourId, Theme::ink);
+    loadedLabel.setFont (Theme::font (13.5f, true));
+    loadedLabel.setMinimumHorizontalScale (0.6f);
+    addAndMakeVisible (loadedLabel);
+
+    // ---- results
+    logView.setMultiLine (true);
+    logView.setReadOnly (true);
+    logView.setFont (Theme::mono (12.5f));
+    logView.setColour (TextEditor::textColourId, Theme::ink);
+
+    tabs.setTabBarDepth (34);
+    tabs.setOutline (0);
+    tabs.addTab ("Summary", Theme::page, &summaryView, false);
+    tabs.addTab ("Aliasing", Theme::page, &aliasView, false);
+    tabs.addTab ("Denormals", Theme::page, &denormalView, false);
+    tabs.addTab ("NaN / Inf", Theme::page, &nanView, false);
+    tabs.addTab ("Log", Theme::page, &logView, false);
+    addAndMakeVisible (tabs);
+
+    summaryView.onOpenTab = [this] (int t) { tabs.setCurrentTabIndex (t); };
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView })
+        v->setReport (nullptr);
+
+    if (known.getNumTypes() == 0)
+        MessageManager::callAsync ([sp = SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->picker->scan(); });
+
+    const auto last = properties.getUserSettings()->getValue ("lastPlugin");
+    if (last.isNotEmpty())
+        MessageManager::callAsync ([sp = SafePointer<MainComponent> (this), last] { if (sp != nullptr) sp->picker->select (last); });
+
+    updateButtons();
+    setSize (1360, 880);
+}
+
+MainComponent::~MainComponent()
+{
+    stopTimer();
+    run.reset();
+    saveSettings();
+    unload();
+    picker.reset();
+    tabs.clearTabs();
+    LookAndFeel::setDefaultLookAndFeel (nullptr);
+    setLookAndFeel (nullptr);
+}
+
+//==============================================================================
+void MainComponent::choose (const PluginDescription& d)
+{
+    if (run != nullptr || (d.fileOrIdentifier == description.fileOrIdentifier && d.uniqueId == description.uniqueId && instance != nullptr))
+        return;
+
+    unload();
+    description = d;
+    statusLabel.setText ("Loading " + d.name + "...", dontSendNotification);
+
+    String error;
+    instance = formats.createPluginInstance (d, rateChoices[0], 512, error);
+
+    if (instance == nullptr)
+    {
+        loadedLabel.setText ({}, dontSendNotification);
+        statusLabel.setText ("Couldn't load " + d.name + ": " + error, dontSendNotification);
+        appendLog ("Couldn't load " + d.fileOrIdentifier + ": " + error);
+    }
+    else
+    {
+        loadedLabel.setText (d.name + " loaded", dontSendNotification);
+        statusLabel.setText (String (instance->getParameters().size()) + " parameters. Set the patch with Edit Patch, then Run Tests.",
+                             dontSendNotification);
+        properties.getUserSettings()->setValue ("lastPlugin", d.fileOrIdentifier);
+    }
+
+    updateButtons();
+}
+
+void MainComponent::unload()
+{
+    editorWindow.reset();   // the editor before the instance it belongs to
+    instance.reset();
+    description = {};
+    loadedLabel.setText ({}, dontSendNotification);
+}
+
+void MainComponent::openEditor()
+{
+    if (instance == nullptr || run != nullptr) return;
+
+    if (editorWindow != nullptr)
+    {
+        editorWindow->toFront (true);
+        return;
+    }
+
+    editorWindow = std::make_unique<EditorWindow> (*instance, [this]
+    {
+        MessageManager::callAsync ([sp = SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->editorWindow.reset(); });
+    });
+}
+
+//==============================================================================
+TestSettings MainComponent::readSettings() const
+{
+    TestSettings s;
+    s.sampleRates.clear();
+    for (int i = 0; i < rateButtons.size(); ++i)
+        if (rateButtons[i]->getToggleState())
+            s.sampleRates.push_back (rateChoices[i]);
+    if (s.sampleRates.empty())
+        s.sampleRates.push_back (44100.0);
+
+    s.blockSize = jmax (32, blockBox.getSelectedId());
+    s.lowNote = lowNoteBox.getSelectedId();
+    s.highNote = jmax (s.lowNote, highNoteBox.getSelectedId());
+    s.noteStep = jmax (1, stepBox.getSelectedId());
+    s.denormalTailSeconds = jmax (5, tailBox.getSelectedId());
+    s.runAliasing = aliasToggle.getToggleState();
+    s.runDenormals = denormalToggle.getToggleState();
+    s.runNaN = nanToggle.getToggleState();
+    return s;
+}
+
+void MainComponent::loadSettings()
+{
+    auto* p = properties.getUserSettings();
+    const auto rates = StringArray::fromTokens (p->getValue ("rates", "44100,96000"), ",", "");
+    for (int i = 0; i < rateButtons.size(); ++i)
+        rateButtons[i]->setToggleState (rates.contains (String ((int) rateChoices[i])), dontSendNotification);
+
+    blockBox.setSelectedId (p->getIntValue ("block", 512), dontSendNotification);
+    lowNoteBox.setSelectedId (p->getIntValue ("lowNote", 36), dontSendNotification);
+    highNoteBox.setSelectedId (p->getIntValue ("highNote", 108), dontSendNotification);
+    stepBox.setSelectedId (p->getIntValue ("step", 1), dontSendNotification);
+    tailBox.setSelectedId (p->getIntValue ("tail", 20), dontSendNotification);
+    aliasToggle.setToggleState (p->getBoolValue ("aliasing", true), dontSendNotification);
+    denormalToggle.setToggleState (p->getBoolValue ("denormals", true), dontSendNotification);
+    nanToggle.setToggleState (p->getBoolValue ("nan", true), dontSendNotification);
+}
+
+void MainComponent::saveSettings()
+{
+    auto* p = properties.getUserSettings();
+    StringArray rates;
+    for (int i = 0; i < rateButtons.size(); ++i)
+        if (rateButtons[i]->getToggleState()) rates.add (String ((int) rateChoices[i]));
+    p->setValue ("rates", rates.joinIntoString (","));
+    p->setValue ("block", blockBox.getSelectedId());
+    p->setValue ("lowNote", lowNoteBox.getSelectedId());
+    p->setValue ("highNote", highNoteBox.getSelectedId());
+    p->setValue ("step", stepBox.getSelectedId());
+    p->setValue ("tail", tailBox.getSelectedId());
+    p->setValue ("aliasing", aliasToggle.getToggleState());
+    p->setValue ("denormals", denormalToggle.getToggleState());
+    p->setValue ("nan", nanToggle.getToggleState());
+    p->saveIfNeeded();
+}
+
+void MainComponent::saveKnownList()
+{
+    if (auto xml = known.createXml())
+        properties.getUserSettings()->setValue ("knownPlugins", xml.get());
+    properties.getUserSettings()->saveIfNeeded();
+}
+
+void MainComponent::updateButtons()
+{
+    const bool running = run != nullptr;
+    const bool anyTest = aliasToggle.getToggleState() || denormalToggle.getToggleState() || nanToggle.getToggleState();
+    bool anyRate = false;
+    for (auto* b : rateButtons) anyRate = anyRate || b->getToggleState();
+
+    runButton.setEnabled (! running && instance != nullptr && anyTest && anyRate);
+    stopButton.setEnabled (running);
+    editButton.setEnabled (! running && instance != nullptr);
+    exportButton.setEnabled (! running && lastReport != nullptr);
+    picker->setEnabled (! running);
+
+    for (Component* c : { (Component*) &blockBox, (Component*) &lowNoteBox, (Component*) &highNoteBox, (Component*) &stepBox,
+                          (Component*) &tailBox, (Component*) &aliasToggle, (Component*) &denormalToggle, (Component*) &nanToggle })
+        c->setEnabled (! running);
+    for (auto* b : rateButtons) b->setEnabled (! running);
+}
+
+//==============================================================================
+void MainComponent::startRun()
+{
+    if (instance == nullptr || run != nullptr) return;
+
+    saveSettings();
+    editorWindow.reset();   // nothing else touches the plug-in during the run
+
+    logView.clear();
+    appendLog ("Testing " + description.name + " (" + description.fileOrIdentifier + ")");
+
+    run = std::make_unique<RunThread> (*instance, readSettings(), description);
+    run->startThread (Thread::Priority::high);
+    progress = 0;
+    startTimerHz (20);
+    updateButtons();
+}
+
+void MainComponent::timerCallback()
+{
+    if (run == nullptr) { stopTimer(); return; }
+
+    progress = run->fraction.load();
+    StringArray lines;
+    {
+        const ScopedLock l (run->lock);
+        statusLabel.setText (run->status, dontSendNotification);
+        lines.swapWith (run->log);
+    }
+    for (auto& l : lines) appendLog (l);
+
+    if (run->done)
+        finishRun();
+}
+
+void MainComponent::finishRun()
+{
+    stopTimer();
+    run->stopThread (5000);
+
+    lastReport = run->report;
+    run.reset();
+    progress = 1.0;
+
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView })
+        v->setReport (lastReport);
+
+    const auto v = lastReport->overall();
+    statusLabel.setText (lastReport->error.isNotEmpty() ? "Couldn't run: " + lastReport->error
+                         : (lastReport->cancelled ? "Stopped. " : "Finished: ") + verdictName (v) + " in "
+                           + String (lastReport->secondsTaken, 1) + " s", dontSendNotification);
+    appendLog ("\n" + ReportText::make (*lastReport));
+    tabs.setCurrentTabIndex (0);
+    updateButtons();
+
+    if (exportAfterRun != File())
+        exportTo (std::exchange (exportAfterRun, File()));
+    if (quitAfterRun)
+        JUCEApplication::quit();
+}
+
+void MainComponent::appendLog (const String& line)
+{
+    logView.moveCaretToEnd();
+    logView.insertTextAtCaret (line + "\n");
+}
+
+//==============================================================================
+void MainComponent::exportReport()
+{
+    if (lastReport == nullptr) return;
+
+    chooser = std::make_unique<FileChooser> ("Choose a folder for the report",
+                                             File::getSpecialLocation (File::userDocumentsDirectory));
+    chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories,
+                          [this] (const FileChooser& fc)
+    {
+        auto parent = fc.getResult();
+        if (parent == File() || lastReport == nullptr) return;
+        exportTo (parent);
+    });
+}
+
+void MainComponent::exportTo (File parent)
+{
+    if (lastReport == nullptr) return;
+
+    const auto name = File::createLegalFileName (lastReport->plugin.name + " " + lastReport->started.formatted ("%Y-%m-%d %H%M"));
+    auto dir = parent.getChildFile (name);
+    dir.createDirectory();
+
+    dir.getChildFile ("summary.txt").replaceWithText (ReportText::make (*lastReport));
+    dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (*lastReport));
+    dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (*lastReport));
+    dir.getChildFile ("log.txt").replaceWithText (logView.getText());
+
+    {
+        auto img = createComponentSnapshot (getLocalBounds(), true, 1.0f);
+        FileOutputStream out (dir.getChildFile ("0-window.png"));
+        if (out.openedOk()) { out.setPosition (0); out.truncate(); PNGImageFormat().writeImageToStream (img, out); }
+    }
+
+    const int current = tabs.getCurrentTabIndex();
+    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png" };
+    for (int i = 0; i < 4; ++i)
+    {
+        tabs.setCurrentTabIndex (i);
+        if (auto* c = tabs.getCurrentContentComponent())
+        {
+            auto img = c->createComponentSnapshot (c->getLocalBounds(), true, 2.0f);
+            FileOutputStream out (dir.getChildFile (names[i]));
+            if (out.openedOk())
+            {
+                out.setPosition (0);
+                out.truncate();
+                PNGImageFormat().writeImageToStream (img, out);
+            }
+        }
+    }
+    tabs.setCurrentTabIndex (current);
+
+
+    statusLabel.setText ("Report saved to " + dir.getFullPathName(), dontSendNotification);
+    if (! quitAfterRun)
+        dir.revealToUser();
+}
+
+void MainComponent::runFromCommandLine (const StringArray& args)
+{
+    if (args.isEmpty() || args[0].startsWith ("-"))
+        return;
+
+    const int e = args.indexOf ("--export");
+    if (e >= 0) exportAfterRun = File::getCurrentWorkingDirectory().getChildFile (args[e + 1]);
+    quitAfterRun = args.contains ("--quit");
+
+    const auto file = File::getCurrentWorkingDirectory().getChildFile (args[0]);
+    OwnedArray<PluginDescription> found;
+    for (auto* f : formats.getFormats())
+        if (f->getName() == "VST3")
+            known.scanAndAddFile (file.getFullPathName(), true, found, *f);
+
+    for (auto* d : found)
+        if (d->isInstrument)
+        {
+            choose (*d);
+            picker->select (d->fileOrIdentifier);
+            startRun();
+            return;
+        }
+
+    appendLog ("No VST3 instrument in " + file.getFullPathName());
+    if (quitAfterRun) JUCEApplication::quit();
+}
+
+//==============================================================================
+void MainComponent::paint (Graphics& g)
+{
+    g.fillAll (Theme::page);
+    g.setColour (Theme::surface);
+    g.fillRect (getLocalBounds().removeFromLeft (340));
+    g.setColour (Theme::outline);
+    g.drawVerticalLine (340, 0.0f, (float) getHeight());
+}
+
+void MainComponent::resized()
+{
+    auto r = getLocalBounds();
+    auto left = r.removeFromLeft (340).reduced (14, 12);
+    r.removeFromLeft (1);
+    tabs.setBounds (r);
+
+    // bottom up: status, progress, buttons, settings; the list takes the rest
+    statusLabel.setBounds (left.removeFromBottom (36));
+    progressBar.setBounds (left.removeFromBottom (18));
+    left.removeFromBottom (8);
+
+    auto row2 = left.removeFromBottom (30);
+    stopButton.setBounds (row2.removeFromLeft (80));
+    row2.removeFromLeft (6);
+    exportButton.setBounds (row2);
+    left.removeFromBottom (6);
+    auto row1 = left.removeFromBottom (36);
+    editButton.setBounds (row1.removeFromLeft (110));
+    row1.removeFromLeft (6);
+    runButton.setBounds (row1);
+    left.removeFromBottom (6);
+    loadedLabel.setBounds (left.removeFromBottom (22));
+    left.removeFromBottom (10);
+
+    const int rowH = 26, labelW = 92;
+    auto settings = left.removeFromBottom (rowH * 6 + 30);
+    settingsTitle.setBounds (settings.removeFromTop (26));
+
+    auto line = settings.removeFromTop (rowH);
+    ratesLabel.setBounds (line.removeFromLeft (labelW));
+    const int bw = line.getWidth() / jmax (1, rateButtons.size());
+    for (auto* b : rateButtons) b->setBounds (line.removeFromLeft (bw));
+
+    line = settings.removeFromTop (rowH);
+    blockLabel.setBounds (line.removeFromLeft (labelW));
+    blockBox.setBounds (line.removeFromLeft (90).reduced (0, 2));
+
+    line = settings.removeFromTop (rowH);
+    notesLabel.setBounds (line.removeFromLeft (labelW));
+    lowNoteBox.setBounds (line.removeFromLeft (80).reduced (0, 2));
+    toLabel.setBounds (line.removeFromLeft (26));
+    highNoteBox.setBounds (line.removeFromLeft (80).reduced (0, 2));
+
+    line = settings.removeFromTop (rowH);
+    stepLabel.setBounds (line.removeFromLeft (labelW).withTrimmedRight (6));
+    stepLabel.setJustificationType (Justification::centredRight);
+    stepBox.setBounds (line.removeFromLeft (186).reduced (0, 2));
+
+    line = settings.removeFromTop (rowH);
+    tailLabel.setBounds (line.removeFromLeft (labelW));
+    tailBox.setBounds (line.removeFromLeft (90).reduced (0, 2));
+
+    line = settings.removeFromTop (rowH);
+    testsLabel.setBounds (line.removeFromLeft (labelW - 40));
+    const int tw = line.getWidth() / 3;
+    aliasToggle.setBounds (line.removeFromLeft (tw + 4));
+    denormalToggle.setBounds (line.removeFromLeft (tw + 8));
+    nanToggle.setBounds (line);
+
+    left.removeFromBottom (10);
+    picker->setBounds (left);
+}

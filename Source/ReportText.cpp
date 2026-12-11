@@ -1,0 +1,71 @@
+#include "ReportText.h"
+
+using namespace juce;
+
+namespace ReportText
+{
+
+String make (const TestReport& r)
+{
+    String s;
+    s << "TestRig report: " << r.plugin.name << " " << r.plugin.version << " (" << r.plugin.manufacturerName << ", "
+      << r.plugin.pluginFormatName << ")\n"
+      << r.plugin.fileOrIdentifier << "\n"
+      << r.started.toString (true, true) << ", took " << String (r.secondsTaken, 1) << " s"
+      << (r.cancelled ? "  ** STOPPED before the end **" : "") << "\n";
+
+    String rates;
+    for (double sr : r.settings.sampleRates) rates << (rates.isEmpty() ? "" : ", ") << sr;
+    s << "Sample rates " << rates << "; block " << r.settings.blockSize << "; notes "
+      << MidiMessage::getMidiNoteName (r.settings.lowNote, true, true, 4) << "-"
+      << MidiMessage::getMidiNoteName (r.settings.highNote, true, true, 4) << " every " << r.settings.noteStep << "\n\n";
+
+    if (r.error.isNotEmpty())
+        return s + "ERROR: " + r.error + "\n";
+
+    s << "OVERALL: " << verdictName (r.overall()) << "\n\n";
+
+    s << "Aliasing  [" << verdictName (r.aliasing.verdict) << "]  " << r.aliasing.summary << "\n";
+    for (auto& rate : r.aliasing.rates)
+    {
+        float worstDbc = -200; int worstNote = 0;
+        for (auto& n : rate.notes) if (! n.silent && n.worstSpurDbc > worstDbc) { worstDbc = n.worstSpurDbc; worstNote = n.note; }
+        s << "    " << rate.sampleRate << " Hz: worst spur " << String (worstDbc, 1) << " dBc ("
+          << MidiMessage::getMidiNoteName (worstNote, true, true, 4) << ")\n";
+    }
+
+    s << "\nDenormals [" << verdictName (r.denormals.verdict) << "]  " << r.denormals.summary << "\n";
+    for (auto& f : r.denormals.findings)
+        s << "    " << f << "\n";
+
+    s << "\nNaN/Inf   [" << verdictName (r.nan.verdict) << "]  " << r.nan.summary << "\n";
+    for (auto& c : r.nan.cases)
+        if (c.verdict == Verdict::fail || c.verdict == Verdict::warn)
+            s << "    " << verdictName (c.verdict) << "  " << c.group << " / " << c.name << ": " << c.detail << "\n";
+
+    return s;
+}
+
+String aliasCsv (const TestReport& r)
+{
+    String s ("sample_rate,note,note_name,expected_f0_hz,measured_f0_hz,peak_dbfs,worst_spur_dbc,worst_spur_hz,inharmonic_dbc,silent\n");
+    for (auto& rate : r.aliasing.rates)
+        for (auto& n : rate.notes)
+            s << rate.sampleRate << "," << n.note << "," << MidiMessage::getMidiNoteName (n.note, true, true, 4) << ","
+              << String (n.expectedF0, 3) << "," << String (n.measuredF0, 3) << "," << String (n.peakDbfs, 2) << ","
+              << String (n.worstSpurDbc, 2) << "," << String (n.worstSpurHz, 1) << "," << String (n.inharmonicDbc, 2) << ","
+              << (n.silent ? "1" : "0") << "\n";
+    return s;
+}
+
+String nanCsv (const TestReport& r)
+{
+    String s ("group,case,verdict,peak_dbfs,detail\n");
+    const auto q = [] (const String& t) { return "\"" + t.replace ("\"", "\"\"") + "\""; };
+    for (auto& c : r.nan.cases)
+        s << q (c.group) << "," << q (c.name) << "," << verdictName (c.verdict) << ","
+          << String (c.peak > 0 ? 20.0 * std::log10 (c.peak) : -1000.0, 2) << "," << q (c.detail) << "\n";
+    return s;
+}
+
+}

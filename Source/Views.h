@@ -1,0 +1,109 @@
+#pragma once
+
+#include "Theme.h"
+#include <memory>
+
+//==============================================================================
+/** The result tabs. Each one is given the finished report (or nullptr for
+    "nothing yet") and draws from it; none of them change it. */
+class ReportView : public juce::Component
+{
+public:
+    virtual void setReport (std::shared_ptr<const TestReport>) = 0;
+
+protected:
+    void paintEmpty (juce::Graphics&, const juce::String& what) const;
+};
+
+//==============================================================================
+class SummaryView final : public ReportView
+{
+public:
+    SummaryView();
+    void setReport (std::shared_ptr<const TestReport>) override;
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+
+    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf
+
+private:
+    std::shared_ptr<const TestReport> report;
+    juce::Rectangle<float> cards[3];
+    int hover = -1;
+};
+
+//==============================================================================
+class AliasView final : public ReportView,
+                        private juce::ComboBox::Listener
+{
+public:
+    AliasView();
+    void setReport (std::shared_ptr<const TestReport>) override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent& e) override { mouseDown (e); }
+
+private:
+    std::shared_ptr<const TestReport> report;
+    juce::ComboBox rateBox;
+    juce::ToggleButton logFreq { "Log frequency" }, markHarmonics { "Mark harmonics" };
+    juce::Label rateLabel;
+
+    int rateIndex = 0, selectedNote = -1;   // index into the rate's notes
+    juce::Point<float> mouse { -1, -1 };
+    juce::Rectangle<float> specArea, chartArea, spectrumArea;   // inner plot rectangles
+    juce::Image spectrogram;
+
+    void comboBoxChanged (juce::ComboBox*) override;
+    void rebuildImage();
+    const AliasRate* rate() const;
+    double maxFreq() const;
+    Theme::PlotArea spectrogramPlot() const;
+    Theme::PlotArea chartPlot() const;
+    Theme::PlotArea spectrumPlot() const;
+    int noteIndexAtX (float x) const;
+
+    void paintSpectrogram (juce::Graphics&);
+    void paintChart (juce::Graphics&);
+    void paintSpectrum (juce::Graphics&);
+};
+
+//==============================================================================
+class DenormalView final : public ReportView
+{
+public:
+    void setReport (std::shared_ptr<const TestReport>) override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    std::shared_ptr<const TestReport> report;
+    juce::Rectangle<float> findingsArea, timeArea, levelArea;
+    juce::Point<float> mouse { -1, -1 };
+
+    Theme::PlotArea timePlot() const;
+    Theme::PlotArea levelPlot() const;
+};
+
+//==============================================================================
+class NaNView final : public ReportView
+{
+public:
+    NaNView();
+    ~NaNView() override;
+    void setReport (std::shared_ptr<const TestReport>) override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    class Content;
+    std::shared_ptr<const TestReport> report;
+    juce::Viewport viewport;
+    std::unique_ptr<Content> content;
+};
