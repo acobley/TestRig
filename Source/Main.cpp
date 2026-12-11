@@ -31,9 +31,42 @@ public:
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
             setResizable (true, true);
-            setResizeLimits (1100, 720, 4000, 3000);
-            centreWithSize (getWidth(), getHeight());
+            fitOnScreen();
             setVisible (true);
+        }
+
+        /** Size and place the window inside the primary display's usable area (no
+            taskbar, Dock or menu bar), title bar included. centreWithSize() centres
+            on the whole monitor, so on a screen shorter than the window (a 1366x768
+            laptop, or 1080p at 150% scaling) the native title bar - and with it the
+            close button - ended up above the top of the screen. */
+        void fitOnScreen()
+        {
+            const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            if (display == nullptr)
+            {
+                setResizeLimits (1100, 720, 4000, 3000);
+                centreWithSize (getWidth(), getHeight());
+                return;
+            }
+
+            auto area = display->userArea;
+           #if JUCE_WINDOWS
+            area = area.withSizeKeepingCentre (area.getWidth() * 9 / 10, area.getHeight() * 9 / 10);
+           #endif
+
+            // The native title bar and frame lie outside getWidth()/getHeight():
+            // leave room for them (generously; Windows' frame is the larger)
+            const auto inner = juce::Rectangle<int> (area.getX() + 8, area.getY() + 40,
+                                                     area.getWidth() - 16, area.getHeight() - 48);
+
+            const int minW = juce::jmin (1100, inner.getWidth());
+            const int minH = juce::jmin (720, inner.getHeight());
+            setResizeLimits (minW, minH, 4000, 3000);
+
+            const int w = juce::jlimit (minW, inner.getWidth(), getWidth());
+            const int h = juce::jlimit (minH, inner.getHeight(), getHeight());
+            setBounds (inner.withSizeKeepingCentre (w, h));
         }
 
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
