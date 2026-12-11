@@ -113,6 +113,11 @@ target_link_libraries(TestRigCli PRIVATE
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
+if(APPLE)
+    # AU hosting refers to AUGenericView; the GUI app gets CoreAudioKit via
+    # juce_audio_utils, a console app does not
+    target_link_libraries(TestRigCli PRIVATE "-framework CoreAudioKit")
+endif()
 
 #-----------------------------------------------------------------------------
 # Unit tests of the analysis, on synthetic signals
