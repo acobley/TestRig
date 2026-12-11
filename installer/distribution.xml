@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The product archive: the installer's panes and its two choices.
+    __VERSION__ is substituted by build-installer.sh from CMakeLists.txt
+    (APP_VERSION), so the version lives in one place.
+-->
+<installer-gui-script minSpecVersion="2">
+
+    <title>TestRig</title>
+    <organization>com.aecobley</organization>
+
+    <!-- customize="always": the command-line tool is optional, so show the choices -->
+    <options customize="always"
+             require-scripts="false"
+             hostArchitectures="x86_64,arm64"/>
+
+    <!-- /Applications and /usr/local/bin are system locations: the boot
+         volume's system domain only (replaces the deprecated rootVolumeOnly) -->
+    <domains enable_anywhere="false"
+             enable_currentUserHome="false"
+             enable_localSystem="true"/>
+
+    <!-- macOS 11 or later: the build's deployment target -->
+    <allowed-os-versions>
+        <os-version min="11.0"/>
+    </allowed-os-versions>
+
+    <welcome    file="welcome.html"    mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+
+    <choices-outline>
+        <line choice="choice.app"/>
+        <line choice="choice.cli"/>
+    </choices-outline>
+
+    <choice id="choice.app"
+            title="TestRig"
+            description="TestRig.app, installed into /Applications."
+            enabled="false"
+            selected="true">
+        <pkg-ref id="com.aecobley.testrig.app.pkg"/>
+    </choice>
+
+    <choice id="choice.cli"
+            title="Command-line tool"
+            description="TestRigCli, installed into /usr/local/bin: the same tests from Terminal or a script."
+            start_selected="true">
+        <pkg-ref id="com.aecobley.testrig.cli.pkg"/>
+    </choice>
+
+    <pkg-ref id="com.aecobley.testrig.app.pkg"
+             version="__VERSION__"
+             onConclusion="none">TestRig-App.pkg</pkg-ref>
+
+    <pkg-ref id="com.aecobley.testrig.cli.pkg"
+             version="__VERSION__"
+             onConclusion="none">TestRig-CLI.pkg</pkg-ref>
+
+</installer-gui-script>

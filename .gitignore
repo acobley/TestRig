@@ -1,3 +1,10 @@
 build/
 build-xcode/
 .DS_Store
+installer/build/
+installer/*.pkg
+installer/.built-from
+*.p12
+*.cer
+*.p8
+*.key

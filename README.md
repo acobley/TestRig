@@ -152,3 +152,7 @@ that they pass with the faults switched off. It also checks that the CLI's
 ## Icon
 
 The app icon (a flask, one wave in, rainbow waves out) is `Resources/TestRigIcon.svg`, made by `python3 tools/make-icon.py Resources/TestRigIcon.svg`; the build turns it into the .icns.
+
+## Installer
+
+`installer/build-installer.sh` builds a signed, notarised `.pkg` (TestRig.app to /Applications, TestRigCli to /usr/local/bin). See `installer/README.md`.

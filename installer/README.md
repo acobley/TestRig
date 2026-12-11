@@ -1,0 +1,70 @@
+# TestRig installer
+
+`build-installer.sh` makes `installer/TestRig-<version>.pkg`, which installs
+
+| Choice | Installs | |
+|---|---|---|
+| TestRig | `/Applications/TestRig.app` | required |
+| Command-line tool | `/usr/local/bin/TestRigCli` | optional, on by default |
+
+FaultySynth and FaultyFX (the test fixtures) are never packaged. The version
+is `APP_VERSION` in `CMakeLists.txt`; there is no second copy.
+
+## Release build
+
+```bash
+JUCE_DIR=../SimpleDaw/build/_deps/juce-src ./build.sh --no-open --clean --test
+installer/build-installer.sh \
+  --sign-app       "Developer ID Application: Andy Cobley (34478USYPP)" \
+  --sign-installer "Developer ID Installer: Andy Cobley (34478USYPP)" \
+  --notarize       project6-notary
+```
+
+These are the same two certificates and the same `notarytool` keychain
+profile as the plug-in installers: a Developer ID Application certificate
+signs any code (app, tool or plug-in), the Developer ID Installer one signs
+any `.pkg`, and one notary profile notarises anything from the team.
+`--list-identities` shows what this Mac has; a SHA-1 hash also works. With no
+arguments everything is ad-hoc signed and the package unsigned: fine on this
+Mac, refused by Gatekeeper once downloaded.
+
+The script stops early for a missing identity (and names a doubled space if
+that's the cause), for `--notarize` without both real identities, and for a
+Distribution inside the archive whose `pkg-ref`s don't resolve. After
+notarising it staples the ticket and asks Gatekeeper
+(`spctl --assess --type install`), and fails unless the answer is
+`source=Notarized Developer ID`. On a rejected notarisation it prints
+`notarytool log`.
+
+The signed app and tool are left in `installer/build/root-app` and
+`installer/build/root-cli` for testing before you ship.
+
+## How an app differs from a plug-in
+
+- **Entitlements.** Notarisation needs the hardened runtime, and a hardened
+  app only loads code signed by its own team: every third-party VST3 or AU
+  would fail to load. `TestRig.entitlements` sets
+  `com.apple.security.cs.disable-library-validation` (essential for a
+  plug-in host) and `allow-jit` / `allow-unsigned-executable-memory` (some
+  plug-ins need them, and they run in TestRig's process). TestRigCli gets
+  the same.
+- **Not relocatable.** `app-component.plist` sets `BundleIsRelocatable` to
+  false. Otherwise Installer looks for any TestRig.app with the same bundle
+  id, such as the one in `build/`, "upgrades" it in place, and nothing lands
+  in `/Applications`.
+- **Signed inside out**: any nested code, then the app.
+- **No build paths in the binaries**: `CMakeLists.txt` maps the source, JUCE
+  and build folders with `-ffile-prefix-map`.
+
+## Uninstall
+
+```bash
+sudo rm -rf /Applications/TestRig.app /usr/local/bin/TestRigCli
+sudo pkgutil --forget com.aecobley.testrig.app.pkg
+sudo pkgutil --forget com.aecobley.testrig.cli.pkg
+```
+
+## Release notes
+
+Copy `release-notes-template.md` to `release-notes-<version>.md` and fill in
+the changes and the SHA-256 the script prints.

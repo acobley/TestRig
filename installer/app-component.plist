@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    pkgbuild's component property list for TestRig.app.
+
+    BundleIsRelocatable false: otherwise Installer looks for ANY TestRig.app
+    with this bundle id (say the one in build/) and "upgrades" that in place,
+    and nothing lands in /Applications.
+-->
+<plist version="1.0">
+<array>
+    <dict>
+        <key>RootRelativeBundlePath</key>
+        <string>TestRig.app</string>
+        <key>BundleIsRelocatable</key>
+        <false/>
+        <key>BundleHasStrictIdentifier</key>
+        <true/>
+        <key>BundleIsVersionChecked</key>
+        <false/>
+        <key>BundleOverwriteAction</key>
+        <string>upgrade</string>
+    </dict>
+</array>
+</plist>

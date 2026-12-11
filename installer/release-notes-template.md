@@ -1,0 +1,32 @@
+# TestRig __VERSION__
+
+TestRig is a test bench for audio plug-ins. It loads a VST3 or Audio Unit
+instrument or effect and checks it for aliasing, denormals, NaN or Inf
+output, and (for effects) frequency and phase response, with graphs and a
+PDF report. TestRigCli runs the same tests from Terminal.
+
+## Changes
+
+- ...
+
+## Install
+
+Double-click `TestRig-__VERSION__.pkg`. It installs `/Applications/TestRig.app`
+and, unless you untick it, `/usr/local/bin/TestRigCli`. It is signed with a
+Developer ID and notarised by Apple.
+
+Requires macOS 11 or later. Universal: runs natively on Apple silicon and Intel.
+
+## Uninstall
+
+```bash
+sudo rm -rf /Applications/TestRig.app /usr/local/bin/TestRigCli
+```
+
+## Checksum
+
+SHA-256 of `TestRig-__VERSION__.pkg`:
+
+```
+__SHA256__
+```

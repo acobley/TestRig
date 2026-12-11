@@ -32,6 +32,26 @@ option(TESTRIG_FIXTURE "Build FaultySynth and FaultyFX, the deliberately broken 
 # (SimpleDaw's copy works: JUCE_DIR=../SimpleDaw/build/_deps/juce-src ./build.sh)
 #-----------------------------------------------------------------------------
 set(JUCE_DIR "" CACHE PATH "Path to a local JUCE checkout (optional)")
+
+#-----------------------------------------------------------------------------
+# Keep this machine's paths out of the binaries (assert messages and
+# __FILE__ otherwise carry /Users/<you>/...): source, JUCE and build folders
+# become short relative names. Set before JUCE is added so its code gets it too.
+#-----------------------------------------------------------------------------
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag("-ffile-prefix-map=a=b" TESTRIG_HAS_PREFIX_MAP)
+if(TESTRIG_HAS_PREFIX_MAP)
+    set(_prefix_maps "${CMAKE_BINARY_DIR}=build" "${CMAKE_SOURCE_DIR}=testrig")
+    if(JUCE_DIR)
+        get_filename_component(_juce_real "${JUCE_DIR}" REALPATH BASE_DIR "${CMAKE_SOURCE_DIR}")
+        get_filename_component(_juce_abs "${JUCE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+        list(PREPEND _prefix_maps "${_juce_real}=juce" "${_juce_abs}=juce")
+    endif()
+    # most specific first: the build folder is inside the source folder
+    foreach(_m IN LISTS _prefix_maps)
+        add_compile_options("-ffile-prefix-map=${_m}")
+    endforeach()
+endif()
 if(JUCE_DIR)
     add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
     set(_juce_src "${JUCE_DIR}")
