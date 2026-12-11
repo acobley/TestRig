@@ -6,9 +6,10 @@
 #include <functional>
 
 //==============================================================================
-/** Runs the three tests on one plug-in instance, an instrument (played with
+/** Runs the tests on one plug-in instance, an instrument (played with
     MIDI notes) or an effect (fed sine tones at the same notes' pitches, plus
-    test signals of its own in the NaN/Inf cases), offline (as fast as the
+    test signals of its own in the NaN/Inf cases, plus a sine sweep for its
+    frequency response), offline (as fast as the
     plug-in can go, not in real time), on whatever thread calls run().
 
     The instance must be created, and later deleted, on the message thread;
@@ -101,6 +102,7 @@ private:
     void runAliasing (AliasResult&);
     void runDenormals (DenormalResult&);
     void runNaN (NaNResult&);
+    void runResponse (ResponseResult&);
 
     void denormalPass (DenormalRun&, bool flushToZero, std::vector<float>* keep,
                        const std::vector<float>* compareWith, juce::int64& firstDifference,

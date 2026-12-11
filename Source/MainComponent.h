@@ -18,7 +18,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    /** TestRig <plugin.vst3> [--export <folder>] [--quit]: load that plug-in
+    /** TestRig <plugin.vst3> [--set "Name=0.5"]... [--export <folder>] [--quit]: load that plug-in
         and run the tests straight away (with the saved settings); then
         optionally save the report and quit. */
     void runFromCommandLine (const juce::StringArray& args);
@@ -42,7 +42,7 @@ private:
     juce::Label settingsTitle, ratesLabel, blockLabel, notesLabel, toLabel, stepLabel, tailLabel, levelLabel, testsLabel;
     juce::OwnedArray<juce::ToggleButton> rateButtons;
     juce::ComboBox blockBox, lowNoteBox, highNoteBox, stepBox, tailBox, levelBox;
-    juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" };
+    juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" }, responseToggle { "Response (FX)" };
 
     juce::TextButton editButton { "Edit patch..." }, runButton { "Run Tests" }, stopButton { "Stop" }, exportButton { "Export Report..." };
     double progress = 0;
@@ -55,6 +55,7 @@ private:
     AliasView aliasView;
     DenormalView denormalView;
     NaNView nanView;
+    ResponseView responseView;
     juce::TextEditor logView;
 
     std::unique_ptr<RunThread> run;

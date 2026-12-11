@@ -54,10 +54,11 @@ foreach(ext cpp mm)
         PROPERTIES COMPILE_OPTIONS "-Wno-deprecated-declarations")
 endforeach()
 
-# The engine: hosting, the three tests and the analysis. No GUI.
+# The engine: hosting, the tests and the analysis. No GUI.
 set(ENGINE_SOURCES
     Source/TestRunner.cpp
     Source/HarmonicAnalysis.cpp
+    Source/FreqResponse.cpp
     Source/ReportText.cpp)
 
 set(HOST_DEFINITIONS
@@ -84,7 +85,8 @@ target_sources(TestRig PRIVATE
     Source/SummaryView.cpp
     Source/AliasView.cpp
     Source/DenormalView.cpp
-    Source/NaNView.cpp)
+    Source/NaNView.cpp
+    Source/ResponseView.cpp)
 
 target_compile_definitions(TestRig PRIVATE
     ${HOST_DEFINITIONS}
@@ -123,7 +125,7 @@ endif()
 # Unit tests of the analysis, on synthetic signals
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigAnalysisTests PRODUCT_NAME "TestRigAnalysisTests")
-target_sources(TestRigAnalysisTests PRIVATE Source/HarmonicAnalysis.cpp tests/AnalysisTests.cpp)
+target_sources(TestRigAnalysisTests PRIVATE Source/HarmonicAnalysis.cpp Source/FreqResponse.cpp tests/AnalysisTests.cpp)
 target_compile_definitions(TestRigAnalysisTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(TestRigAnalysisTests PRIVATE
     juce::juce_audio_processors

@@ -8,6 +8,13 @@
 //                   ScopedNoDenormals: once the input stops they decay into
 //                   denormals and stick at the smallest one for good
 //   Resonance       at its maximum divides by zero: Inf, then NaN
+//   Latency lie     reports 64 samples of latency but adds none, so a host
+//                   would play it 64 samples early
+//
+// And one honest control for the frequency-response test:
+//
+//   Tone            one-pole low-pass at 20 Hz x 1000^Tone (-3 dB there,
+//                   -45 degrees); at 1 it's switched off
 //
 // Not installed anywhere: build/.../FaultyFX.vst3 is used in place.
 
@@ -27,6 +34,8 @@ public:
         addParameter (trap      = new AudioParameterBool  ({ "trap", 1 }, "Denormal trap", true));
         addParameter (resonance = new AudioParameterFloat ({ "res", 1 }, "Resonance", 0.0f, 1.0f, 0.2f));
         addParameter (mix       = new AudioParameterFloat ({ "mix", 1 }, "Mix", 0.0f, 1.0f, 1.0f));
+        addParameter (lie       = new AudioParameterBool  ({ "lie", 1 }, "Latency lie", true));
+        addParameter (tone      = new AudioParameterFloat ({ "tone", 1 }, "Tone", 0.0f, 1.0f, 1.0f));
     }
 
     const String getName() const override              { return "FaultyFX"; }
@@ -47,9 +56,15 @@ public:
         return (out == AudioChannelSet::stereo() || out == AudioChannelSet::mono()) && l.getMainInputChannelSet() == out;
     }
 
-    void prepareToPlay (double, int) override { reset(); }
+    void prepareToPlay (double sampleRate, int) override
+    {
+        rate = sampleRate;
+        setLatencySamples (lie->get() ? 64 : 0);
+        reset();
+    }
+
     void releaseResources() override {}
-    void reset() override { std::fill (std::begin (state), std::end (state), 0.0f); tail[0] = tail[1] = 0.0f; }
+    void reset() override { std::fill (std::begin (state), std::end (state), 0.0f); tail[0] = tail[1] = 0.0f; lp[0] = lp[1] = 0.0f; }
 
     void getStateInformation (MemoryBlock& dest) override
     {
@@ -76,6 +91,11 @@ public:
         const float q = 1.0f / (1.0f - res);          // Inf at res == 1
         const float wet = mix->get();
         const bool useTrap = trap->get();
+        const float t = tone->get();
+        const float a = t < 1.0f ? 1.0f - std::exp (-MathConstants<float>::twoPi * 20.0f * std::pow (1000.0f, t) / (float) rate) : 1.0f;
+
+        if (getLatencySamples() != (lie->get() ? 64 : 0))
+            setLatencySamples (lie->get() ? 64 : 0);
 
         for (int ch = 0; ch < jmin (2, buffer.getNumChannels()); ++ch)
         {
@@ -104,6 +124,10 @@ public:
                     x = acc / numSmoothers;
                 }
 
+                lp[ch] += a * (x - lp[ch]);
+                if (std::abs (lp[ch]) < 1.0e-15f) lp[ch] = 0.0f;   // this filter is honest about denormals
+                x = lp[ch];
+
                 d[i] = dry + (x - dry) * wet;
             }
         }
@@ -112,7 +136,10 @@ public:
 private:
     static constexpr int numSmoothers = 64;
     AudioParameterFloat *drive, *resonance, *mix;
-    AudioParameterBool* trap;
+    AudioParameterFloat* tone;
+    AudioParameterBool *trap, *lie;
+    double rate = 44100;
+    float lp[2] {};
     float state[2 * numSmoothers] {};
     float tail[2] {};
 

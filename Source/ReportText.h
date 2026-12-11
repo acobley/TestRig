@@ -13,4 +13,7 @@ namespace ReportText
 
     /** One CSV row per NaN/Inf case. */
     juce::String nanCsv (const TestReport&);
+
+    /** Effects: one CSV row per sample rate and frequency, gain and phase per channel. */
+    juce::String responseCsv (const TestReport&);
 }

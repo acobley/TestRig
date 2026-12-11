@@ -1,5 +1,6 @@
 #include "TestRunner.h"
 #include "HarmonicAnalysis.h"
+#include "FreqResponse.h"
 #include <algorithm>
 #include <random>
 
@@ -269,12 +270,12 @@ void TestRunner::run (TestReport& report)
 
     plugin.getStateInformation (originalState);
 
-    const int numTests = (settings.runAliasing ? 1 : 0) + (settings.runDenormals ? 1 : 0) + (settings.runNaN ? 1 : 0);
+    const bool doResponse = settings.runResponse && isEffect;
     const double weightA = settings.runAliasing ? 0.5 : 0.0;
     const double weightD = settings.runDenormals ? 0.2 : 0.0;
     const double weightN = settings.runNaN ? 0.3 : 0.0;
-    const double totalWeight = jmax (0.001, weightA + weightD + weightN);
-    ignoreUnused (numTests);
+    const double weightR = doResponse ? 0.1 : 0.0;
+    const double totalWeight = jmax (0.001, weightA + weightD + weightN + weightR);
 
     try
     {
@@ -297,6 +298,13 @@ void TestRunner::run (TestReport& report)
             phase = "NaN/Inf";
             progressBase = (weightA + weightD) / totalWeight; progressSpan = weightN / totalWeight;
             runNaN (report.nan);
+        }
+
+        if (doResponse)
+        {
+            phase = "Frequency response";
+            progressBase = (weightA + weightD + weightN) / totalWeight; progressSpan = weightR / totalWeight;
+            runResponse (report.response);
         }
     }
     catch (const Stopped&)
@@ -1016,4 +1024,159 @@ void TestRunner::runNaN (NaNResult& result)
     }
 
     log ("NaN/Inf: " + result.summary);
+}
+
+//==============================================================================
+//  Frequency response (effects): a log sine sweep in, magnitude and phase out
+//==============================================================================
+void TestRunner::runResponse (ResponseResult& result)
+{
+    const float gain = Decibels::decibelsToGain (settings.fxInputDb);
+    Verdict verdict = Verdict::pass;
+    int done = 0;
+
+    for (double sr : settings.sampleRates)
+    {
+        setProgress ((double) done++ / (double) settings.sampleRates.size(), rateName (sr));
+
+        restoreState();
+        prepare (sr, settings.blockSize);
+        plugin.reset();
+        noteSighting ("Frequency response, start-up silence at " + rateName (sr), render ((int64) (0.2 * sr), Events{}, settings.blockSize));
+
+        ResponseRate rate;
+        rate.sampleRate = sr;
+        rate.reportedLatency = jmax (0, plugin.getLatencySamples());
+        rate.hz = FreqResponse::frequencies (FreqResponse::lowestHz(), FreqResponse::highestHz (sr));
+
+        // 0.1 s silence, the sweep, then 2 s (plus the latency) for the tail
+        const auto sweep = FreqResponse::makeSweep (sr, settings.sweepSeconds, gain);
+        const auto pre = (size_t) (0.1 * sr);
+        const size_t total = pre + sweep.size() + (size_t) (2.0 * sr) + (size_t) rate.reportedLatency;
+        std::vector<float> x (total, 0.0f);
+        std::copy (sweep.begin(), sweep.end(), x.begin() + (std::ptrdiff_t) pre);
+
+        log ("Frequency response at " + rateName (sr) + ": " + String (settings.sweepSeconds, 1) + " s log sweep, 10 Hz to "
+             + hzName (0.49 * sr) + ", " + String (roundToInt (settings.fxInputDb)) + " dBFS; reported latency "
+             + String (rate.reportedLatency) + " samples");
+
+        std::vector<std::vector<float>> y ((size_t) jmin (2, numOutputs));
+        for (auto& c : y) c.reserve (total);
+
+        Script script;
+        script.input = [&x] (int64 pos, int) { return pos >= 0 && (size_t) pos < x.size() ? x[(size_t) pos] : 0.0f; };
+        const auto tally = render ((int64) total, script, settings.blockSize,
+                                   [&] (int64, const float* const* out, int, int n, double)
+                                   {
+                                       for (size_t ch = 0; ch < y.size(); ++ch)
+                                           y[ch].insert (y[ch].end(), out[ch], out[ch] + n);
+                                   });
+        noteSighting ("Frequency response sweep at " + rateName (sr), tally);
+        plugin.reset();
+
+        if (tally.bad())
+        {
+            result.findings.add ("[fail] " + rateName (sr) + ": the sweep came out with " + describeProblem (tally, sr) + ".");
+            verdict = Verdict::fail;
+            continue;
+        }
+
+        rate.outputPeakDbfs = toDb (tally.peak);
+        if (tally.peak < 1.0e-6)
+        {
+            rate.silent = true;
+            result.findings.add ("[warn] " + rateName (sr) + ": no output from the sweep (peak " + dbString (tally.peak) + ").");
+            verdict = worst (verdict, Verdict::warn);
+            result.rates.push_back (std::move (rate));
+            continue;
+        }
+
+        for (auto& ch : y)
+        {
+            auto m = FreqResponse::measure (x, ch, sr, rate.reportedLatency, rate.hz);
+            rate.h.push_back (std::move (m.h));
+            rate.peakOffset.push_back (m.peakOffset);
+            rate.peakDb.push_back (m.peakDb);
+        }
+
+        result.rates.push_back (std::move (rate));
+    }
+
+    // ---- what it means, from the first rate that has a response
+    const ResponseRate* r = nullptr;
+    for (auto& rr : result.rates) if (! rr.silent && ! rr.h.empty()) { r = &rr; break; }
+
+    if (r != nullptr)
+    {
+        const auto& hz = r->hz;
+        const auto& h0 = r->h[0];
+        const int i20k = FreqResponse::indexOf (hz, 20000.0);
+        const auto dbAt = [&] (int i) { return FreqResponse::db (h0[(size_t) i]); };
+        const auto dbText = [] (float v) { return String (std::abs (v) < 0.05f ? 0.0f : v, 1) + " dB"; };
+
+        float lo = 1000, hi = -1000, maxPhase = 0;
+        int top = 0;
+        for (int i = 0; i <= i20k; ++i)
+        {
+            const float d = dbAt (i);
+            lo = jmin (lo, d);
+            if (d > hi) { hi = d; top = i; }
+            maxPhase = jmax (maxPhase, std::abs (FreqResponse::degrees (h0[(size_t) i])));
+        }
+
+        // -3 dB points either side of the loudest point
+        int down = top, up = top;
+        while (down > 0 && dbAt (down - 1) > hi - 3.0f) --down;
+        while (up < (int) hz.size() - 1 && dbAt (up + 1) > hi - 3.0f) ++up;
+        StringArray edges;
+        if (down > 0) edges.add ("a low cut at " + hzName (hz[(size_t) down]));
+        if (up < (int) hz.size() - 1) edges.add ("a high cut at " + hzName (hz[(size_t) up]));
+
+        const String at1k = dbText (dbAt (FreqResponse::indexOf (hz, 1000.0))) + " at 1 kHz";
+        if (hi - lo < 1.0f)
+            result.summary = "Flat within " + String (hi - lo, 1) + " dB from 20 Hz to 20 kHz (" + at1k + ").";
+        else
+            result.summary = dbText (lo) + " to " + dbText (hi) + " from 20 Hz to 20 kHz (" + at1k + ")"
+                           + (edges.isEmpty() ? String (".") : ", " + edges.joinIntoString (" and ") + " (-3 dB).");
+
+        result.findings.add (rateName (r->sampleRate) + ", left: " + dbText (lo) + " to " + dbText (hi) + " over 20 Hz-20 kHz, " + at1k
+                             + (edges.isEmpty() ? String() : "; -3 dB points: " + edges.joinIntoString (", "))
+                             + "; phase within +-" + String (roundToInt (maxPhase)) + " degrees.");
+
+        if (r->h.size() > 1)
+        {
+            float diff = 0;
+            for (int i = 0; i <= i20k; ++i)
+                diff = jmax (diff, std::abs (FreqResponse::db (r->h[0][(size_t) i]) - FreqResponse::db (r->h[1][(size_t) i])));
+            result.findings.add (diff < 0.1f ? String ("Left and right match (within 0.1 dB).")
+                                             : "Left and right differ by up to " + String (diff, 1) + " dB.");
+        }
+
+        for (auto& rr : result.rates)
+        {
+            if (rr.peakOffset.empty()) continue;
+            const int off = rr.peakOffset[0];
+            const String where = rateName (rr.sampleRate) + ": ";
+            if (off < -2)
+            {
+                result.findings.add ("[warn] " + where + "the plug-in reports " + String (rr.reportedLatency) + " samples of latency, but its output peaks "
+                                     + String (-off) + " samples earlier. A host's delay compensation would put it ahead of the other tracks.");
+                verdict = worst (verdict, Verdict::warn);
+            }
+            else if (off > 2)
+                result.findings.add (where + "the impulse response peaks " + String (off) + " samples (" + String (1000.0 * off / rr.sampleRate, 2)
+                                     + " ms) after the reported latency of " + String (rr.reportedLatency)
+                                     + ". Normal for linear-phase filters, delays and reverbs; for anything else it's an unreported latency.");
+            else
+                result.findings.add ("[pass] " + where + "the output lines up with the reported latency (" + String (rr.reportedLatency) + " samples).");
+        }
+    }
+    else if (result.summary.isEmpty())
+        result.summary = "No response measured.";
+
+    if (verdict == Verdict::fail)
+        result.summary = "NaN/Inf in the output while sweeping. " + result.summary;
+
+    result.verdict = verdict;
+    log ("Frequency response: " + verdictName (verdict) + ". " + result.summary);
 }

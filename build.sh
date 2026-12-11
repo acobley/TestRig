@@ -100,7 +100,7 @@ if [ "$TEST" = 1 ]; then
 
 	echo
 	echo "== FaultySynth with its faults switched off: denormals should PASS =="
-	"$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" | grep -E "^Denormals"
+	"$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" | grep -E "^Denormals \[PASS\]"
 
 	echo
 	echo "== FaultyFX: every test should FAIL =="
@@ -113,7 +113,15 @@ if [ "$TEST" = 1 ]; then
 	echo
 	echo "== FaultyFX with its faults switched off: aliasing and denormals should PASS =="
 	echo "   (the NaN test always tries Resonance at maximum, so it can't be switched off)"
-	"$CLI" "$FAULTYFX" --only aliasing,denormals --step 6 --tail 8 --set "Drive=0" --set "Denormal trap=0" | grep -E "^OVERALL"
+	"$CLI" "$FAULTYFX" --only aliasing,denormals --step 6 --tail 8 --set "Drive=0" --set "Denormal trap=0" | grep -E "^OVERALL: PASS"
+
+	echo
+	echo "== FaultyFX frequency response: the latency lie should WARN =="
+	"$CLI" "$FAULTYFX" --only response --set "Drive=0" --set "Denormal trap=0" | grep -E "^Response  \[WARN\]"
+
+	echo
+	echo "== FaultyFX honest, Tone at 0.5 (a 632 Hz low-pass): should PASS =="
+	"$CLI" "$FAULTYFX" --only response --set "Drive=0" --set "Denormal trap=0" --set "Latency lie=0" --set "Tone=0.5" | grep -E "^Response  \[PASS\]"
 	echo
 	echo "All good."
 fi

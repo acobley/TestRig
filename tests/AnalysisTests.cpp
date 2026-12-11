@@ -1,6 +1,7 @@
 // Checks the aliasing analysis against signals whose answer is known.
 #include "../Source/HarmonicAnalysis.h"
 #include "../Source/SampleCheck.h"
+#include "../Source/FreqResponse.h"
 #include <iostream>
 #include <limits>
 
@@ -108,6 +109,83 @@ int main()
         auto r44 = measure (naiveSaw (noteHz (108), sr, n), sr, 108, noteHz (108));
         std::cout << "    44.1k " << r44.worstSpurDbc << " dBc, 96k " << r96.worstSpurDbc << " dBc\n";
         check (r96.worstSpurDbc < r44.worstSpurDbc, "higher rate, less aliasing");
+    }
+
+    std::cout << "Frequency response\n";
+    {
+        using namespace FreqResponse;
+        const double fs = 48000;
+        const auto sweep = makeSweep (fs, 3.0, 0.5f);
+        const size_t pre = (size_t) (0.1 * fs), total = pre + sweep.size() + (size_t) (2.0 * fs);
+        std::vector<float> x (total, 0.0f);
+        std::copy (sweep.begin(), sweep.end(), x.begin() + (std::ptrdiff_t) pre);
+        const auto hz = frequencies (lowestHz(), highestHz (fs));
+
+        const auto run = [&] (std::function<float (size_t, const std::vector<float>&, std::vector<float>&)> sys, int latency)
+        {
+            std::vector<float> y (total, 0.0f);
+            for (size_t i = 0; i < total; ++i) y[i] = sys (i, x, y);
+            return measure (x, y, fs, latency, hz);
+        };
+
+        const auto worstErr = [&] (const Measured& m, std::function<std::complex<double> (double)> expected, float& dbErr, float& degErr)
+        {
+            dbErr = 0; degErr = 0;
+            for (size_t p = 0; p < hz.size(); ++p)
+            {
+                const auto e = expected (hz[p]);
+                dbErr = std::max (dbErr, std::abs (db (m.h[p]) - (float) (20 * std::log10 (std::abs (e)))));
+                float d = degrees (m.h[p]) - (float) (std::arg (e) * 180 / juce::MathConstants<double>::pi);
+                while (d > 180) d -= 360;
+                while (d < -180) d += 360;
+                degErr = std::max (degErr, std::abs (d));
+            }
+        };
+
+        float dbErr, degErr;
+        auto straight = run ([] (size_t i, auto& in, auto&) { return in[i]; }, 0);
+        worstErr (straight, [] (double) { return std::complex<double> (1, 0); }, dbErr, degErr);
+        std::cout << "    straight through: " << dbErr << " dB, " << degErr << " deg\n";
+        check (dbErr < 0.05f && degErr < 0.5f, "straight through is flat, 0 dB and 0 degrees");
+        check (straight.peakOffset == 0, "no delay found");
+
+        auto half = run ([] (size_t i, auto& in, auto&) { return 0.5f * in[i]; }, 0);
+        check (std::abs (db (half.h[(size_t) indexOf (hz, 1000)]) + 6.02f) < 0.05f, "half gain reads -6 dB");
+
+        auto delayed = run ([] (size_t i, auto& in, auto&) { return i >= 64 ? in[i - 64] : 0.0f; }, 64);
+        worstErr (delayed, [] (double) { return std::complex<double> (1, 0); }, dbErr, degErr);
+        check (dbErr < 0.05f && degErr < 0.5f && delayed.peakOffset == 0, "reported 64-sample latency is taken out");
+
+        auto hidden = run ([] (size_t i, auto& in, auto&) { return i >= 10 ? in[i - 10] : 0.0f; }, 0);
+        worstErr (hidden, [&] (double f) { return std::polar (1.0, -juce::MathConstants<double>::twoPi * f * 10 / fs); }, dbErr, degErr);
+        std::cout << "    unreported 10-sample delay: peak at +" << hidden.peakOffset << ", " << dbErr << " dB, " << degErr << " deg\n";
+        check (hidden.peakOffset == 10 && dbErr < 0.1f && degErr < 2.0f, "unreported delay found, phase falls with frequency");
+
+        auto early = run ([] (size_t i, auto& in, auto&) { return i >= 10 ? in[i - 10] : 0.0f; }, 40);
+        check (early.peakOffset == -30, "over-reported latency shows as an early peak");
+
+        // one-pole low-pass, y = a x + (1 - a) y[-1], fc ~ 1 kHz
+        const double a = 1.0 - std::exp (-juce::MathConstants<double>::twoPi * 1000 / fs);
+        auto lp = run ([a] (size_t i, auto& in, auto& out) { return (float) (a * in[i] + (1 - a) * (i > 0 ? out[i - 1] : 0.0f)); }, 0);
+        worstErr (lp, [&] (double f)
+                  {
+                      const auto z = std::polar (1.0, -juce::MathConstants<double>::twoPi * f / fs);
+                      return a / (1.0 - (1.0 - a) * z);
+                  }, dbErr, degErr);
+        std::cout << "    one-pole low-pass: " << dbErr << " dB, " << degErr << " deg worst error\n";
+        check (dbErr < 0.1f && degErr < 1.0f, "one-pole low-pass matches its formula");
+
+        // harmonic distortion must not leak into the linear response
+        auto bent = run ([] (size_t i, auto& in, auto&) { return in[i] + 0.2f * in[i] * in[i] + 0.1f * in[i] * in[i] * in[i]; }, 0);
+        const float at1k = db (bent.h[(size_t) indexOf (hz, 1000)]);
+        float spread = 0;
+        for (size_t p = (size_t) indexOf (hz, 50); p < (size_t) indexOf (hz, 15000); ++p)
+            spread = std::max (spread, std::abs (db (bent.h[p]) - at1k));
+        std::cout << "    distorting system: " << at1k << " dB at 1 kHz, " << spread << " dB spread 50 Hz-15 kHz\n";
+        check (spread < 0.3f, "distortion stays out of the response");
+
+        auto smoothed = smooth (lp.h, 8);
+        check (std::abs (db (smoothed[(size_t) indexOf (hz, 100)])) < 0.1f, "smoothing keeps a flat passband");
     }
 
     std::cout << "Sample classification\n";

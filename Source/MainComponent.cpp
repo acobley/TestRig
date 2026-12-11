@@ -141,13 +141,14 @@ MainComponent::MainComponent()
     for (int s : stepChoices) stepBox.addItem (s == 1 ? "semitone" : String (s) + " semitones", s);
     for (int t : tailChoices) tailBox.addItem (String (t) + " s", t);
     for (int l : levelChoices) levelBox.addItem (String (l) + " dBFS peak", l == 0 ? 1000 : l + 100);   // ids can't be 0 or negative
-    levelBox.setTooltip ("Effects only: the level of the test tones fed in (a chord's tones share it). "
+    levelBox.setTooltip ("Effects only: the level of the test tones and the response sweep fed in (a chord's tones share it). "
                          "Drive a saturator or compressor harder to see more of its aliasing.");
 
     for (auto* c : { &blockBox, &lowNoteBox, &highNoteBox, &stepBox, &tailBox, &levelBox })
         addAndMakeVisible (c);
 
-    for (auto* t : { &aliasToggle, &denormalToggle, &nanToggle })
+    responseToggle.setTooltip ("Effects only: sweep a sine through the effect and graph its frequency response (gain) and phase");
+    for (auto* t : { &aliasToggle, &denormalToggle, &nanToggle, &responseToggle })
     {
         t->onClick = [this] { updateButtons(); };
         addAndMakeVisible (t);
@@ -186,11 +187,12 @@ MainComponent::MainComponent()
     tabs.addTab ("Aliasing", Theme::page, &aliasView, false);
     tabs.addTab ("Denormals", Theme::page, &denormalView, false);
     tabs.addTab ("NaN / Inf", Theme::page, &nanView, false);
+    tabs.addTab ("Response", Theme::page, &responseView, false);
     tabs.addTab ("Log", Theme::page, &logView, false);
     addAndMakeVisible (tabs);
 
     summaryView.onOpenTab = [this] (int t) { tabs.setCurrentTabIndex (t); };
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView })
         v->setReport (nullptr);
 
     if (known.getNumTypes() == 0)
@@ -291,6 +293,7 @@ TestSettings MainComponent::readSettings() const
     s.runAliasing = aliasToggle.getToggleState();
     s.runDenormals = denormalToggle.getToggleState();
     s.runNaN = nanToggle.getToggleState();
+    s.runResponse = responseToggle.getToggleState();
     return s;
 }
 
@@ -311,6 +314,7 @@ void MainComponent::loadSettings()
     aliasToggle.setToggleState (p->getBoolValue ("aliasing", true), dontSendNotification);
     denormalToggle.setToggleState (p->getBoolValue ("denormals", true), dontSendNotification);
     nanToggle.setToggleState (p->getBoolValue ("nan", true), dontSendNotification);
+    responseToggle.setToggleState (p->getBoolValue ("response", true), dontSendNotification);
 }
 
 void MainComponent::saveSettings()
@@ -329,6 +333,7 @@ void MainComponent::saveSettings()
     p->setValue ("aliasing", aliasToggle.getToggleState());
     p->setValue ("denormals", denormalToggle.getToggleState());
     p->setValue ("nan", nanToggle.getToggleState());
+    p->setValue ("response", responseToggle.getToggleState());
     p->saveIfNeeded();
 }
 
@@ -342,7 +347,8 @@ void MainComponent::saveKnownList()
 void MainComponent::updateButtons()
 {
     const bool running = run != nullptr;
-    const bool anyTest = aliasToggle.getToggleState() || denormalToggle.getToggleState() || nanToggle.getToggleState();
+    const bool anyTest = aliasToggle.getToggleState() || denormalToggle.getToggleState() || nanToggle.getToggleState()
+                      || (responseToggle.getToggleState() && ! description.isInstrument);
     bool anyRate = false;
     for (auto* b : rateButtons) anyRate = anyRate || b->getToggleState();
 
@@ -353,7 +359,7 @@ void MainComponent::updateButtons()
     picker->setEnabled (! running);
 
     for (Component* c : { (Component*) &blockBox, (Component*) &lowNoteBox, (Component*) &highNoteBox, (Component*) &stepBox,
-                          (Component*) &tailBox, (Component*) &levelBox, (Component*) &aliasToggle, (Component*) &denormalToggle, (Component*) &nanToggle })
+                          (Component*) &tailBox, (Component*) &levelBox, (Component*) &aliasToggle, (Component*) &denormalToggle, (Component*) &nanToggle, (Component*) &responseToggle })
         c->setEnabled (! running);
     for (auto* b : rateButtons) b->setEnabled (! running);
 }
@@ -402,7 +408,7 @@ void MainComponent::finishRun()
     run.reset();
     progress = 1.0;
 
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView })
         v->setReport (lastReport);
 
     const auto v = lastReport->overall();
@@ -452,6 +458,8 @@ void MainComponent::exportTo (File parent)
     dir.getChildFile ("summary.txt").replaceWithText (ReportText::make (*lastReport));
     dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (*lastReport));
     dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (*lastReport));
+    if (lastReport->isEffect)
+        dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (*lastReport));
     dir.getChildFile ("log.txt").replaceWithText (logView.getText());
 
     {
@@ -461,8 +469,8 @@ void MainComponent::exportTo (File parent)
     }
 
     const int current = tabs.getCurrentTabIndex();
-    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png" };
-    for (int i = 0; i < 4; ++i)
+    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png", "5-response.png" };
+    for (int i = 0; i < (lastReport->isEffect ? 5 : 4); ++i)
     {
         tabs.setCurrentTabIndex (i);
         if (auto* c = tabs.getCurrentContentComponent())
@@ -507,6 +515,15 @@ void MainComponent::runFromCommandLine (const StringArray& args)
     {
         choose (*pick);
         picker->select (pick->fileOrIdentifier);
+
+        // --set "Name=0.5": a parameter (normalised 0-1), as in TestRigCli
+        if (instance != nullptr)
+            for (int i = 0; i + 1 < args.size(); ++i)
+                if (args[i] == "--set")
+                    for (auto* p : instance->getParameters())
+                        if (p->getName (256).equalsIgnoreCase (args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim()))
+                            p->setValue (jlimit (0.0f, 1.0f, args[i + 1].fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
+
         startRun();
         return;
     }
@@ -551,7 +568,7 @@ void MainComponent::resized()
     left.removeFromBottom (10);
 
     const int rowH = 26, labelW = 92;
-    auto settings = left.removeFromBottom (rowH * 7 + 30);
+    auto settings = left.removeFromBottom (rowH * 8 + 30);
     settingsTitle.setBounds (settings.removeFromTop (26));
 
     auto line = settings.removeFromTop (rowH);
@@ -583,11 +600,15 @@ void MainComponent::resized()
     levelBox.setBounds (line.removeFromLeft (140).reduced (0, 2));
 
     line = settings.removeFromTop (rowH);
-    testsLabel.setBounds (line.removeFromLeft (labelW - 40));
-    const int tw = line.getWidth() / 3;
-    aliasToggle.setBounds (line.removeFromLeft (tw + 4));
-    denormalToggle.setBounds (line.removeFromLeft (tw + 8));
-    nanToggle.setBounds (line);
+    testsLabel.setBounds (line.removeFromLeft (labelW));
+    const int tw = line.getWidth() / 2;
+    aliasToggle.setBounds (line.removeFromLeft (tw));
+    denormalToggle.setBounds (line);
+
+    line = settings.removeFromTop (rowH);
+    line.removeFromLeft (labelW);
+    nanToggle.setBounds (line.removeFromLeft (tw));
+    responseToggle.setBounds (line);
 
     left.removeFromBottom (10);
     picker->setBounds (left);

@@ -25,11 +25,12 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
 
-    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf
+    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response
 
 private:
     std::shared_ptr<const TestReport> report;
-    juce::Rectangle<float> cards[3];
+    juce::Rectangle<float> cards[4];
+    int numCards = 3;
     int hover = -1;
 };
 
@@ -106,4 +107,35 @@ private:
     std::shared_ptr<const TestReport> report;
     juce::Viewport viewport;
     std::unique_ptr<Content> content;
+};
+
+//==============================================================================
+/** Effects: gain and phase against frequency, one line per sample rate. */
+class ResponseView final : public ReportView
+{
+public:
+    ResponseView();
+    void setReport (std::shared_ptr<const TestReport>) override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    std::shared_ptr<const TestReport> report;
+    juce::Label channelLabel, smoothLabel;
+    juce::ComboBox channelBox, smoothBox;
+    juce::ToggleButton unwrap { "Unwrap phase" };
+
+    juce::Rectangle<float> findingsArea, barArea, magArea, phaseArea;
+    juce::Point<float> mouse { -1, -1 };
+
+    struct Curve { const ResponseRate* rate; juce::Colour colour; std::vector<float> db, deg; };
+    std::vector<Curve> curves;
+
+    bool hasData() const;
+    void rebuild();
+    double topHz() const;
+    Theme::PlotArea magPlot() const;
+    Theme::PlotArea phasePlot() const;
 };

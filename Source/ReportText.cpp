@@ -1,4 +1,5 @@
 #include "ReportText.h"
+#include "FreqResponse.h"
 
 using namespace juce;
 
@@ -44,6 +45,13 @@ String make (const TestReport& r)
         if (c.verdict == Verdict::fail || c.verdict == Verdict::warn)
             s << "    " << verdictName (c.verdict) << "  " << c.group << " / " << c.name << ": " << c.detail << "\n";
 
+    if (r.isEffect && r.response.verdict != Verdict::notRun)
+    {
+        s << "\nResponse  [" << verdictName (r.response.verdict) << "]  " << r.response.summary << "\n";
+        for (auto& f : r.response.findings)
+            s << "    " << f << "\n";
+    }
+
     return s;
 }
 
@@ -56,6 +64,25 @@ String aliasCsv (const TestReport& r)
               << String (n.expectedF0, 3) << "," << String (n.measuredF0, 3) << "," << String (n.peakDbfs, 2) << ","
               << String (n.worstSpurDbc, 2) << "," << String (n.worstSpurHz, 1) << "," << String (n.inharmonicDbc, 2) << ","
               << (n.silent ? "1" : "0") << "\n";
+    return s;
+}
+
+String responseCsv (const TestReport& r)
+{
+    String s ("sample_rate,hz,left_db,left_phase_deg,right_db,right_phase_deg\n");
+    for (auto& rate : r.response.rates)
+        for (size_t i = 0; i < rate.hz.size() && ! rate.h.empty(); ++i)
+        {
+            s << rate.sampleRate << "," << String (rate.hz[i], 2);
+            for (size_t ch = 0; ch < 2; ++ch)
+            {
+                if (ch < rate.h.size())
+                    s << "," << String (FreqResponse::db (rate.h[ch][i]), 3) << "," << String (FreqResponse::degrees (rate.h[ch][i]), 2);
+                else
+                    s << ",,";
+            }
+            s << "\n";
+        }
     return s;
 }
 

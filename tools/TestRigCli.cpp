@@ -1,4 +1,4 @@
-// TestRigCli: the same three tests without the window, for scripts and CI.
+// TestRigCli: the same tests without the window, for scripts and CI.
 //
 //   TestRigCli <plugin.vst3> [options]
 //     --rates 44100,96000     sample rates for the aliasing sweep (the first is used for the others)
@@ -6,11 +6,12 @@
 //     --notes 36-108          note range for the aliasing sweep
 //     --step 1                semitones between swept notes
 //     --tail 20               seconds of silent tail in the denormal test
-//     --only aliasing,denormals,nan
+//     --only aliasing,denormals,nan,response   (response: effects only)
+//     --sweep 3               seconds of the frequency-response sweep
 //     --params 256            most parameters to try at their extremes
 //     --level -6              an effect's test-tone level, dBFS peak
 //     --set "Name=0.5"        set a parameter (normalised 0-1) before testing; repeatable
-//     --csv <folder>          also write aliasing.csv and nan-cases.csv there
+//     --csv <folder>          also write aliasing.csv, nan-cases.csv (and response.csv) there
 //
 // Exit code: 0 pass or warn, 1 fail, 2 couldn't run.
 
@@ -30,7 +31,7 @@ int main (int argc, char* argv[])
     if (args.isEmpty() || args[0].startsWith ("-"))
     {
         std::cerr << "usage: TestRigCli <plugin.vst3> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
-                     "                   [--tail 20] [--only aliasing,denormals,nan] [--params 256] [--level -6] [--set Name=0.5] [--csv folder]\n";
+                     "                   [--tail 20] [--only aliasing,denormals,nan,response] [--sweep 3] [--params 256] [--level -6] [--set Name=0.5] [--csv folder]\n";
         return 2;
     }
 
@@ -53,7 +54,9 @@ int main (int argc, char* argv[])
         s.runAliasing = v.contains ("alias");
         s.runDenormals = v.contains ("denormal");
         s.runNaN = v.containsIgnoreCase ("nan");
+        s.runResponse = v.contains ("response");
     }
+    if (auto v = value ("--sweep"); v.isNotEmpty())  s.sweepSeconds = jlimit (0.5, 30.0, v.getDoubleValue());
 
     AudioPluginFormatManager formats;
     formats.addDefaultFormats();
@@ -115,6 +118,8 @@ int main (int argc, char* argv[])
         dir.createDirectory();
         dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (report));
         dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (report));
+        if (report.isEffect)
+            dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (report));
         std::cerr << "CSV written to " << dir.getFullPathName() << "\n";
     }
 

@@ -2,13 +2,14 @@
 
 A desktop app that loads a VST3 instrument or effect, drives it (MIDI notes
 for an instrument, test audio for an effect), renders its output offline and
-tests it for three faults, with graphs of what it found:
+tests it for three faults (and measures an effect's frequency response), with graphs of what it found:
 
 | Test | What it does | Fails when |
 |---|---|---|
 | **Aliasing** | Plays each note of a sweep (default C2-C8, every semitone) at each ticked sample rate; an effect is fed a sine at each note's pitch instead, at the **FX input** level. FFTs the output (4-term Blackman-Harris, 3 averaged frames, ~2.7 Hz bins), finds the fundamental, and treats every peak that is not a whole multiple of it as an alias. | The worst non-harmonic spur is above -40 dBc (warn above -60 dBc), relative to the strongest harmonic. |
 | **Denormals** | Plays a chord for 1 s (an effect: the same four pitches as sines), stops it, then renders 20 s of silence. Does it three times: host flush-to-zero off, off again, then on. Times every block and checks every sample. | The silent tail costs >1.5x more CPU with FTZ off than on. Warns if the output differs with FTZ on vs off (it computes with denormals and has no FTZ guard of its own), if it outputs denormal samples, or if it never reaches exact zero. |
 | **NaN / Inf** | Checks every output sample of every render, plus ~50 edge cases: 22.05-192 kHz, block sizes 1 to 8192 and random, a 0-sample block, a rate change mid-note, extreme MIDI (notes 0/127, all 128 notes, 200 retriggers, pitch bend, sustain, All Notes Off, every channel), reset() mid-note, and **every parameter at its minimum and maximum**. An effect gets 11 input signals instead of the MIDI cases (unless it takes MIDI): a 0 dBFS sine, +12 dBFS, a full-scale square, a tone at 0.45 x the sample rate, the Nyquist pattern, a sweep to Nyquist, a DC step, an impulse, white noise, denormal input, and a sine stopped dead, all at min, all at max and 8 random settings. | Any NaN or Inf anywhere. Warns if the output blows past +60 dBFS. |
+| **Response** (effects) | Feeds a 3 s log sine sweep (10 Hz to just under Nyquist, at the **FX input** level) through the effect at each ticked rate, deconvolves the output into an impulse response, and windows out the harmonic distortion. Graphs gain (dB) and phase against frequency per channel, with the reported latency taken out as a host would. | Fails on NaN/Inf in the sweep. Warns if there's no output, or if the output peaks *earlier* than the reported latency (a host would play it early). A peak later than the latency is reported, not failed: linear-phase EQs, delays and reverbs do that. |
 
 ## Build
 
@@ -59,6 +60,9 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
   denormal range. Blue is host FTZ off, orange is FTZ on.
 - **NaN / Inf**: the parameter grid (min/max per parameter) first, then every
   other case. Hover a cell for the detail.
+- **Response** (effects): gain in dB and phase in degrees against frequency
+  (log), one line per sample rate. Pick the channel, smoothing (none, 1/12,
+  1/6 or 1/3 octave) and whether to unwrap the phase. Hover for values.
 
 **On Apple Silicon** denormal arithmetic is cheap in hardware, so the CPU
 comparison understates what an Intel Mac or a Windows PC would pay. The FTZ
@@ -75,8 +79,8 @@ build/TestRigCli_artefacts/Release/TestRigCli ~/Library/Audio/Plug-Ins/VST3/R2Sy
 ```
 
 The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
-`--only aliasing,denormals,nan` picks tests. `--level -6` sets an effect's test-tone level. `--set "Name=0.5"` sets a
-parameter (0-1) first. The app takes `TestRig <plugin.vst3> --export <folder> --quit`
+`--only aliasing,denormals,nan,response` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--set "Name=0.5"` sets a
+parameter (0-1) first. The app takes `TestRig <plugin.vst3> [--set "Name=0.5"] --export <folder> --quit`
 to run, save the report and quit.
 
 ## FaultySynth and FaultyFX
@@ -90,6 +94,9 @@ the tests catch what they claim:
 - denormals: 64 unflushed one-pole smoothers with no `ScopedNoDenormals`
   (turn off **Denormal trap**)
 - NaN: **Resonance** at maximum divides by zero
+- response: FaultyFX's **Latency lie** reports 64 samples of latency and adds
+  none (should warn); its **Tone** is an honest one-pole low-pass at
+  20 Hz x 1000^Tone (0.5 = 632 Hz: -3 dB and -45 degrees there)
 
 `./build.sh --test` runs both, expects all three tests to fail, and checks
 that they pass with the faults switched off.

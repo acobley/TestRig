@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <vector>
+#include <complex>
 
 //==============================================================================
 /** Everything a test run produces. Plain data: the runner fills it on its
@@ -46,7 +47,10 @@ struct TestSettings
     // NaN/Inf
     int maxParameters = 256;         // parameters tried at their extremes
 
-    bool runAliasing = true, runDenormals = true, runNaN = true;
+    // Frequency response (effects only): a log sine sweep at fxInputDb
+    double sweepSeconds = 3.0;
+
+    bool runAliasing = true, runDenormals = true, runNaN = true, runResponse = true;
 };
 
 //==============================================================================
@@ -132,6 +136,33 @@ struct NaNResult
 };
 
 //==============================================================================
+/** One sample rate's measured transfer function: input sweep -> output, per
+    output channel, at log-spaced frequencies, with the reported latency taken
+    out (as a host's delay compensation would), so 0 dB and 0 degrees mean
+    "the same as going straight through". */
+struct ResponseRate
+{
+    double sampleRate = 0;
+    int reportedLatency = 0;                        // samples
+    std::vector<float> hz;                          // log-spaced, pointsPerOctave apart
+    std::vector<std::vector<std::complex<float>>> h; // [channel][point], already 1/48-octave smoothed
+    std::vector<int> peakOffset;                    // impulse-response peak, samples after the reported latency, per channel
+    std::vector<float> peakDb;                      // that peak's level, per channel
+    float outputPeakDbfs = -200.0f;
+    bool silent = false;
+
+    static constexpr int pointsPerOctave = 48;
+};
+
+struct ResponseResult
+{
+    Verdict verdict = Verdict::notRun;
+    juce::String summary;
+    juce::StringArray findings;                     // "[pass] ...", "[warn] ...", "[fail] ...", or plain notes
+    std::vector<ResponseRate> rates;
+};
+
+//==============================================================================
 struct TestReport
 {
     juce::PluginDescription plugin;
@@ -145,6 +176,7 @@ struct TestReport
     AliasResult aliasing;
     DenormalResult denormals;
     NaNResult nan;
+    ResponseResult response;
 
-    Verdict overall() const { return worst (worst (aliasing.verdict, denormals.verdict), nan.verdict); }
+    Verdict overall() const { return worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict); }
 };

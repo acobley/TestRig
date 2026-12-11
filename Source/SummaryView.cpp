@@ -19,6 +19,8 @@ SummaryView::SummaryView()
 void SummaryView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = std::move (r);
+    numCards = report != nullptr && report->isEffect ? 4 : 3;
+    hover = -1;
     repaint();
 }
 
@@ -66,9 +68,10 @@ void SummaryView::paint (Graphics& g)
 
     r.removeFromTop (18);
 
-    // Three cards
+    // Three cards, four for an effect
     struct Card { String title, question; Verdict v; String summary; StringArray lines; };
-    Card c[3];
+    Card c[4];
+    numCards = report->isEffect ? 4 : 3;
 
     c[0] = { "Aliasing", report->isEffect ? "Does the effect add energy that isn't a harmonic of the input tone?"
                                           : "Does the instrument make energy that isn't a harmonic of the note?", report->aliasing.verdict, report->aliasing.summary, {} };
@@ -101,11 +104,24 @@ void SummaryView::paint (Graphics& g)
         c[2].lines.add (String ((double) report->nan.samplesChecked / 1.0e6, 1) + " million samples checked");
     }
 
+    if (report->isEffect)
+    {
+        auto& rs = report->response;
+        c[3] = { "Response", "Which frequencies does it boost, cut or shift in phase?", rs.verdict, rs.summary, {} };
+        for (auto& rr : rs.rates)
+        {
+            if (rr.peakOffset.empty()) continue;
+            c[3].lines.add (String (rr.sampleRate / 1000.0, 1) + " kHz:  latency " + String (rr.reportedLatency)
+                            + (rr.peakOffset[0] == 0 ? String (", lines up")
+                                                     : ", peak " + String (rr.peakOffset[0] > 0 ? "+" : "") + String (rr.peakOffset[0])));
+        }
+    }
+
     const float gap = 16.0f;
-    const float w = (r.getWidth() - 2 * gap) / 3.0f;
+    const float w = (r.getWidth() - (float) (numCards - 1) * gap) / (float) numCards;
     const float h = jmin (320.0f, r.getHeight());
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < numCards; ++i)
     {
         auto card = Rectangle<float> (r.getX() + i * (w + gap), r.getY(), w, h);
         cards[i] = card;
@@ -124,17 +140,17 @@ void SummaryView::paint (Graphics& g)
 
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (12.5f));
-        g.drawFittedText (c[i].question, in.removeFromTop (34).toNearestInt(), Justification::topLeft, 2);
+        g.drawFittedText (c[i].question, in.removeFromTop (34).toNearestInt(), Justification::topLeft, 2, 1.0f);
 
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f));
         g.drawFittedText (c[i].v == Verdict::notRun ? String ("Not run.") : c[i].summary,
                           in.removeFromTop (110).toNearestInt(), Justification::topLeft, 6, 1.0f);
 
-        g.setFont (Theme::mono (12.5f));
+        g.setFont (Theme::mono (numCards > 3 ? 11.5f : 12.5f));
         g.setColour (Theme::inkDim);
         for (auto& l : c[i].lines)
-            g.drawText (l, in.removeFromTop (18), Justification::centredLeft);
+            g.drawFittedText (l, in.removeFromTop (18).toNearestInt(), Justification::centredLeft, 1, 0.75f);
 
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::series[0]);
@@ -145,14 +161,14 @@ void SummaryView::paint (Graphics& g)
 void SummaryView::mouseMove (const MouseEvent& e)
 {
     int h = -1;
-    for (int i = 0; i < 3; ++i) if (cards[i].contains (e.position)) h = i;
+    for (int i = 0; i < numCards; ++i) if (cards[i].contains (e.position)) h = i;
     if (h != hover) { hover = h; repaint(); }
     setMouseCursor (hover >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
 }
 
 void SummaryView::mouseUp (const MouseEvent& e)
 {
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < numCards; ++i)
         if (cards[i].contains (e.position) && onOpenTab)
             onOpenTab (i + 1);
 }
