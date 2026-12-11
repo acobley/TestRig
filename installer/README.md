@@ -14,24 +14,48 @@ is `APP_VERSION` in `CMakeLists.txt`; there is no second copy.
 
 ```bash
 JUCE_DIR=../SimpleDaw/build/_deps/juce-src ./build.sh --no-open --clean --test
-installer/build-installer.sh \
-  --sign-app       "Developer ID Application: Andy Cobley (34478USYPP)" \
-  --sign-installer "Developer ID Installer: Andy Cobley (34478USYPP)" \
-  --notarize       project6-notary
+installer/build-installer.sh
+```
+
+With no arguments it signs, notarises and staples, using the identities and
+notary profile in `installer/signing.conf`:
+
+```
+SIGN_APP="Developer ID Application: Andy Cobley (34478USYPP)"
+SIGN_INSTALLER="Developer ID Installer: Andy Cobley (34478USYPP)"
+NOTARY_PROFILE="project6-notary"
 ```
 
 These are the same two certificates and the same `notarytool` keychain
 profile as the plug-in installers: a Developer ID Application certificate
 signs any code (app, tool or plug-in), the Developer ID Installer one signs
-any `.pkg`, and one notary profile notarises anything from the team.
-`--list-identities` shows what this Mac has; a SHA-1 hash also works. With no
-arguments everything is ad-hoc signed and the package unsigned: fine on this
-Mac, refused by Gatekeeper once downloaded.
+any `.pkg`, and one notary profile notarises anything from the team. None of
+it is secret: the password is in the keychain under the profile's name.
+`--sign-app`, `--sign-installer` and `--notarize` override the file (or
+`--signing-conf <file>` reads another); `--list-identities` shows what this
+Mac has, and a SHA-1 hash also works.
 
-The script stops early for a missing identity (and names a doubled space if
-that's the cause), for `--notarize` without both real identities, and for a
-Distribution inside the archive whose `pkg-ref`s don't resolve. After
-notarising it staples the ticket and asks Gatekeeper
+| Command | Writes |
+|---|---|
+| `installer/build-installer.sh` | `TestRig-<version>.pkg`, signed, notarised, stapled |
+| `installer/build-installer.sh --unsigned` (or `--adhoc`) | `TestRig-<version>-unsigned.pkg`, ad-hoc: fine on this Mac, refused by Gatekeeper once downloaded |
+| `installer/build-installer.sh --force` | rebuilds a notarised `TestRig-<version>.pkg`, keeping the old one as `TestRig-<version>.pkg.previous` |
+
+An unsigned build never writes `TestRig-<version>.pkg` and never touches
+`.built-from`, so it can't replace or confuse the release package.
+
+**A notarised `TestRig-<version>.pkg` is a release.** If one is already
+there, the script refuses unless `--force`. If the code changed, bump
+`APP_VERSION` instead: that version may already be on GitHub, and a
+published version is never rebuilt. (If the local copy is lost, the
+published one is byte-identical:
+`gh release download v<version> -p 'TestRig-<version>.pkg' -D installer`.)
+
+Before building anything the script checks that both identities are in the
+keychain (and names a doubled space if that's the cause) and that the notary
+profile works (`xcrun notarytool history --keychain-profile ...`). It also
+stops for a Distribution inside the archive whose `pkg-ref`s don't resolve.
+After notarising it staples the ticket and asks Gatekeeper
 (`spctl --assess --type install`), and fails unless the answer is
 `source=Notarized Developer ID`. On a rejected notarisation it prints
 `notarytool log`.
