@@ -68,3 +68,20 @@ sudo pkgutil --forget com.aecobley.testrig.cli.pkg
 
 Copy `release-notes-template.md` to `release-notes-<version>.md` and fill in
 the changes and the SHA-256 the script prints.
+
+## Publishing a release
+
+```bash
+installer/publish-release.sh --dry-run     # check everything, print what it would do
+installer/publish-release.sh               # push the branch, tag v<version>, create the GitHub release
+```
+
+It needs `gh` installed and logged in, a clean tree, and
+`installer/TestRig-<version>.pkg` signed, stapled and accepted by Gatekeeper
+as Notarized Developer ID, with its SHA-256 in
+`installer/release-notes-<version>.md`. It refuses if the tag or release
+already exists. The tag goes on the commit the package was built from
+(`.built-from`), or, if that build had uncommitted changes such as the
+version bump, the last commit that touched the build's inputs;
+`--commit <sha>` overrides. The `.pkg` is a release asset: it appears under
+Releases, not in the repository's files.
