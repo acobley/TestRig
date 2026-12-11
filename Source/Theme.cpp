@@ -84,7 +84,7 @@ std::vector<double> niceTicks (double lo, double hi, int count)
 String formatHz (double hz)
 {
     if (hz >= 1000.0) return String (hz / 1000.0, hz >= 10000.0 ? 1 : 2) + " kHz";
-    return String (hz, hz < 100.0 ? 1 : 0) + " Hz";
+    return (hz < 100.0 ? String (hz, 1) : String (roundToInt (hz))) + " Hz";
 }
 
 //==============================================================================

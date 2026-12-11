@@ -9,7 +9,7 @@ String make (const TestReport& r)
 {
     String s;
     s << "TestRig report: " << r.plugin.name << " " << r.plugin.version << " (" << r.plugin.manufacturerName << ", "
-      << r.plugin.pluginFormatName << ")\n"
+      << r.plugin.pluginFormatName << (r.isEffect ? " effect" : " instrument") << ")\n"
       << r.plugin.fileOrIdentifier << "\n"
       << r.started.toString (true, true) << ", took " << String (r.secondsTaken, 1) << " s"
       << (r.cancelled ? "  ** STOPPED before the end **" : "") << "\n";
@@ -18,7 +18,8 @@ String make (const TestReport& r)
     for (double sr : r.settings.sampleRates) rates << (rates.isEmpty() ? "" : ", ") << sr;
     s << "Sample rates " << rates << "; block " << r.settings.blockSize << "; notes "
       << MidiMessage::getMidiNoteName (r.settings.lowNote, true, true, 4) << "-"
-      << MidiMessage::getMidiNoteName (r.settings.highNote, true, true, 4) << " every " << r.settings.noteStep << "\n\n";
+      << MidiMessage::getMidiNoteName (r.settings.highNote, true, true, 4) << " every " << r.settings.noteStep
+      << (r.isEffect ? "; test tones at " + String (roundToInt (r.settings.fxInputDb)) + " dBFS peak" : String()) << "\n\n";
 
     if (r.error.isNotEmpty())
         return s + "ERROR: " + r.error + "\n";

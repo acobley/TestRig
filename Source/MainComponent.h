@@ -39,9 +39,9 @@ private:
     std::unique_ptr<EditorWindow> editorWindow;
 
     // settings
-    juce::Label settingsTitle, ratesLabel, blockLabel, notesLabel, toLabel, stepLabel, tailLabel, testsLabel;
+    juce::Label settingsTitle, ratesLabel, blockLabel, notesLabel, toLabel, stepLabel, tailLabel, levelLabel, testsLabel;
     juce::OwnedArray<juce::ToggleButton> rateButtons;
-    juce::ComboBox blockBox, lowNoteBox, highNoteBox, stepBox, tailBox;
+    juce::ComboBox blockBox, lowNoteBox, highNoteBox, stepBox, tailBox, levelBox;
     juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" };
 
     juce::TextButton editButton { "Edit patch..." }, runButton { "Run Tests" }, stopButton { "Stop" }, exportButton { "Export Report..." };

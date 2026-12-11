@@ -26,9 +26,11 @@ void SummaryView::paint (Graphics& g)
 {
     if (report == nullptr)
     {
-        paintEmpty (g, "Pick an instrument on the left and press Run Tests.\n\n"
-                       "Tip: test a plain patch (one oscillator, filter open, no unison, chorus or noise): "
-                       "anything that isn't a harmonic of the note counts against the aliasing test.");
+        paintEmpty (g, "Pick an instrument or an effect on the left and press Run Tests.\n\n"
+                       "Instruments are played with MIDI notes; effects are fed sine tones at the same pitches, then test signals. "
+                       "Anything that isn't a harmonic of the note or tone counts against the aliasing test, so for an instrument "
+                       "test a plain patch (one oscillator, filter open, no unison, chorus or noise), and for an effect turn off "
+                       "modulation, noise and pitch-shifting.");
         return;
     }
 
@@ -42,7 +44,7 @@ void SummaryView::paint (Graphics& g)
 
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (13.5f));
-    String sub = report->plugin.manufacturerName + "  -  " + report->plugin.pluginFormatName + " " + report->plugin.version
+    String sub = String (report->isEffect ? "Effect" : "Instrument") + "  -  " + report->plugin.manufacturerName + "  -  " + report->plugin.pluginFormatName + " " + report->plugin.version
                + "  -  " + report->started.toString (true, true) + "  -  " + String (report->secondsTaken, 1) + " s";
     if (report->cancelled) sub << "  -  STOPPED before the end: results are partial";
     g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
@@ -68,7 +70,8 @@ void SummaryView::paint (Graphics& g)
     struct Card { String title, question; Verdict v; String summary; StringArray lines; };
     Card c[3];
 
-    c[0] = { "Aliasing", "Does the instrument make energy that isn't a harmonic of the note?", report->aliasing.verdict, report->aliasing.summary, {} };
+    c[0] = { "Aliasing", report->isEffect ? "Does the effect add energy that isn't a harmonic of the input tone?"
+                                          : "Does the instrument make energy that isn't a harmonic of the note?", report->aliasing.verdict, report->aliasing.summary, {} };
     for (size_t i = 0; i < report->aliasing.rates.size(); ++i)
     {
         auto& rate = report->aliasing.rates[i];
@@ -78,11 +81,12 @@ void SummaryView::paint (Graphics& g)
                         + MidiMessage::getMidiNoteName (note, true, true, 4));
     }
 
-    c[1] = { "Denormals", "Does it slow down, or leave tiny values behind, once a note dies away?", report->denormals.verdict, report->denormals.summary, {} };
+    c[1] = { "Denormals", report->isEffect ? "Does it slow down, or leave tiny values behind, once the input stops?"
+                                                : "Does it slow down, or leave tiny values behind, once a note dies away?", report->denormals.verdict, report->denormals.summary, {} };
     if (report->denormals.verdict != Verdict::notRun)
     {
         auto& d = report->denormals;
-        c[1].lines.add ("Tail block, FTZ off/on:  " + String (d.tailMicros, 0) + " / " + String (d.tailMicrosFTZ, 0) + " us");
+        c[1].lines.add ("Tail block, FTZ off/on:  " + String (roundToInt (d.tailMicros)) + " / " + String (roundToInt (d.tailMicrosFTZ)) + " us");
         c[1].lines.add ("Denormal samples in output:  " + String (d.subnormalOutputSamples));
         c[1].lines.add (d.silentAfterSeconds >= 0 ? "Silent " + String (d.silentAfterSeconds - d.noteOffSeconds, 2) + " s after note-off"
                                                   : String ("Never reaches exact silence"));

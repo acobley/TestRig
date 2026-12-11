@@ -5,6 +5,29 @@ using namespace juce;
 PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, File pedal)
     : Thread ("Plug-in scan"), formats (f), known (k), deadMansPedal (std::move (pedal))
 {
+    kindTabs.addTab ("Instruments", Theme::surface, 0);
+    kindTabs.addTab ("Effects", Theme::surface, 1);
+    kindTabs.setCurrentTabIndex (0, false);
+    addAndMakeVisible (kindTabs);
+    kindTabs.setColour (TabbedButtonBar::tabTextColourId, Theme::inkDim);
+    kindTabs.setColour (TabbedButtonBar::frontTextColourId, Theme::ink);
+    // TabbedButtonBar has no change callback of its own: poll it cheaply
+    struct TabWatcher final : public ChangeListener
+    {
+        explicit TabWatcher (PluginPicker& p) : owner (p) {}
+        void changeListenerCallback (ChangeBroadcaster*) override
+        {
+            owner.showEffects = owner.kindTabs.getCurrentTabIndex() == 1;
+            owner.search.setTextToShowWhenEmpty (owner.showEffects ? "Search effects" : "Search instruments", Theme::inkDim);
+            owner.search.repaint();
+            owner.list.deselectAllRows();
+            owner.refresh();
+        }
+        PluginPicker& owner;
+    };
+    tabWatcher = std::make_unique<TabWatcher> (*this);
+    kindTabs.addChangeListener (tabWatcher.get());
+
     search.setTextToShowWhenEmpty ("Search instruments", Theme::inkDim);
     search.onTextChange = [this] { refresh(); };
     addAndMakeVisible (search);
@@ -13,7 +36,7 @@ PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, Fil
     list.setColour (ListBox::backgroundColourId, Theme::surface);
     addAndMakeVisible (list);
 
-    scanButton.setTooltip ("Look for VST3 instruments in the standard folders");
+    scanButton.setTooltip ("Look for VST3 instruments and effects in the standard folders");
     scanButton.onClick = [this] { scan(); };
     addAndMakeVisible (scanButton);
 
@@ -33,6 +56,7 @@ PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, Fil
 PluginPicker::~PluginPicker()
 {
     known.removeChangeListener (this);
+    kindTabs.removeChangeListener (tabWatcher.get());
     signalThreadShouldExit();
     stopThread (20000);
 }
@@ -53,7 +77,7 @@ void PluginPicker::refresh()
 
     shown.clear();
     for (auto& d : known.getTypes())
-        if (d.isInstrument && d.pluginFormatName == "VST3"
+        if (d.isInstrument != showEffects && d.pluginFormatName == "VST3"
             && (filter.isEmpty() || d.name.containsIgnoreCase (filter) || d.manufacturerName.containsIgnoreCase (filter)))
             shown.add (d);
 
@@ -67,6 +91,13 @@ void PluginPicker::refresh()
 
 void PluginPicker::select (const String& id)
 {
+    for (auto& d : known.getTypes())
+        if (d.fileOrIdentifier == id && d.isInstrument == showEffects)
+        {
+            kindTabs.setCurrentTabIndex (d.isInstrument ? 0 : 1);   // refreshes, synchronously
+            break;
+        }
+
     for (int i = 0; i < shown.size(); ++i)
         if (shown[i].fileOrIdentifier == id)
         {
@@ -167,7 +198,7 @@ void PluginPicker::timerCallback()
 
 void PluginPicker::addFile()
 {
-    chooser = std::make_unique<FileChooser> ("Choose a VST3 instrument", File(), "*.vst3");
+    chooser = std::make_unique<FileChooser> ("Choose a VST3 instrument or effect", File(), "*.vst3");
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::canSelectDirectories,
                           [this] (const FileChooser& fc)
     {
@@ -178,14 +209,14 @@ void PluginPicker::addFile()
         OwnedArray<PluginDescription> found;
         known.scanAndAddFile (file.getFullPathName(), true, found, *f);
 
-        const PluginDescription* inst = nullptr;
+        // the instrument if there is one, else the first effect
+        const PluginDescription* inst = found.isEmpty() ? nullptr : found[0];
         for (auto* d : found) if (d->isInstrument) { inst = d; break; }
 
         if (inst == nullptr)
         {
-            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Not an instrument",
-                                              found.isEmpty() ? file.getFileName() + " couldn't be loaded as a VST3."
-                                                              : file.getFileName() + " is a VST3 effect, not an instrument.");
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Couldn't load it",
+                                              file.getFileName() + " couldn't be loaded as a VST3.");
             return;
         }
 
@@ -202,8 +233,9 @@ void PluginPicker::paintOverChildren (Graphics& g)
     {
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (13.0f));
-        g.drawFittedText (known.getNumTypes() == 0 ? "No instruments yet: press Scan, or Add one .vst3 directly."
-                                                   : "No VST3 instruments match.",
+        const String kind (showEffects ? "effects" : "instruments");
+        g.drawFittedText (known.getNumTypes() == 0 ? "No plug-ins yet: press Scan, or Add one .vst3 directly."
+                                                   : "No VST3 " + kind + (search.isEmpty() ? " found." : " match."),
                           list.getBounds().reduced (14), Justification::centred, 4);
     }
 }
@@ -217,6 +249,8 @@ void PluginPicker::resized()
     addButton.setBounds (buttons);
     r.removeFromBottom (6);
 
+    kindTabs.setBounds (r.removeFromTop (30));
+    r.removeFromTop (6);
     search.setBounds (r.removeFromTop (26));
     r.removeFromTop (6);
     list.setBounds (r);

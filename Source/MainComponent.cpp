@@ -9,6 +9,7 @@ namespace
     const int blockChoices[] { 32, 64, 128, 256, 512, 1024, 2048 };
     const int stepChoices[] { 1, 2, 3, 4, 6, 12 };
     const int tailChoices[] { 10, 20, 30, 60 };
+    const int levelChoices[] { -24, -18, -12, -6, -3, 0 };
 
     void dimLabel (Label& l, const String& text)
     {
@@ -110,7 +111,7 @@ MainComponent::MainComponent()
     settingsTitle.setFont (Theme::font (15.0f, true));
     addAndMakeVisible (settingsTitle);
 
-    for (auto* l : { &ratesLabel, &blockLabel, &notesLabel, &toLabel, &stepLabel, &tailLabel, &testsLabel })
+    for (auto* l : { &ratesLabel, &blockLabel, &notesLabel, &toLabel, &stepLabel, &tailLabel, &levelLabel, &testsLabel })
         addAndMakeVisible (l);
     dimLabel (ratesLabel, "Sample rates");
     dimLabel (blockLabel, "Block size");
@@ -118,6 +119,7 @@ MainComponent::MainComponent()
     dimLabel (toLabel, "to");
     dimLabel (stepLabel, "every");
     dimLabel (tailLabel, "Denormal tail");
+    dimLabel (levelLabel, "FX input");
     dimLabel (testsLabel, "Tests");
     toLabel.setJustificationType (Justification::centred);
     stepLabel.setJustificationType (Justification::centred);
@@ -138,8 +140,11 @@ MainComponent::MainComponent()
     }
     for (int s : stepChoices) stepBox.addItem (s == 1 ? "semitone" : String (s) + " semitones", s);
     for (int t : tailChoices) tailBox.addItem (String (t) + " s", t);
+    for (int l : levelChoices) levelBox.addItem (String (l) + " dBFS peak", l == 0 ? 1000 : l + 100);   // ids can't be 0 or negative
+    levelBox.setTooltip ("Effects only: the level of the test tones fed in (a chord's tones share it). "
+                         "Drive a saturator or compressor harder to see more of its aliasing.");
 
-    for (auto* c : { &blockBox, &lowNoteBox, &highNoteBox, &stepBox, &tailBox })
+    for (auto* c : { &blockBox, &lowNoteBox, &highNoteBox, &stepBox, &tailBox, &levelBox })
         addAndMakeVisible (c);
 
     for (auto* t : { &aliasToggle, &denormalToggle, &nanToggle })
@@ -233,7 +238,8 @@ void MainComponent::choose (const PluginDescription& d)
     else
     {
         loadedLabel.setText (d.name + " loaded", dontSendNotification);
-        statusLabel.setText (String (instance->getParameters().size()) + " parameters. Set the patch with Edit Patch, then Run Tests.",
+        statusLabel.setText (String (d.isInstrument ? "Instrument" : "Effect") + ", " + String (instance->getParameters().size())
+                             + " parameters. Set it up with Edit Patch, then Run Tests.",
                              dontSendNotification);
         properties.getUserSettings()->setValue ("lastPlugin", d.fileOrIdentifier);
     }
@@ -281,6 +287,7 @@ TestSettings MainComponent::readSettings() const
     s.highNote = jmax (s.lowNote, highNoteBox.getSelectedId());
     s.noteStep = jmax (1, stepBox.getSelectedId());
     s.denormalTailSeconds = jmax (5, tailBox.getSelectedId());
+    s.fxInputDb = levelBox.getSelectedId() == 1000 ? 0.0f : (float) (levelBox.getSelectedId() - 100);
     s.runAliasing = aliasToggle.getToggleState();
     s.runDenormals = denormalToggle.getToggleState();
     s.runNaN = nanToggle.getToggleState();
@@ -299,6 +306,8 @@ void MainComponent::loadSettings()
     highNoteBox.setSelectedId (p->getIntValue ("highNote", 108), dontSendNotification);
     stepBox.setSelectedId (p->getIntValue ("step", 1), dontSendNotification);
     tailBox.setSelectedId (p->getIntValue ("tail", 20), dontSendNotification);
+    const int level = p->getIntValue ("fxInputDb", -6);
+    levelBox.setSelectedId (level == 0 ? 1000 : level + 100, dontSendNotification);
     aliasToggle.setToggleState (p->getBoolValue ("aliasing", true), dontSendNotification);
     denormalToggle.setToggleState (p->getBoolValue ("denormals", true), dontSendNotification);
     nanToggle.setToggleState (p->getBoolValue ("nan", true), dontSendNotification);
@@ -316,6 +325,7 @@ void MainComponent::saveSettings()
     p->setValue ("highNote", highNoteBox.getSelectedId());
     p->setValue ("step", stepBox.getSelectedId());
     p->setValue ("tail", tailBox.getSelectedId());
+    p->setValue ("fxInputDb", levelBox.getSelectedId() == 1000 ? 0 : levelBox.getSelectedId() - 100);
     p->setValue ("aliasing", aliasToggle.getToggleState());
     p->setValue ("denormals", denormalToggle.getToggleState());
     p->setValue ("nan", nanToggle.getToggleState());
@@ -343,7 +353,7 @@ void MainComponent::updateButtons()
     picker->setEnabled (! running);
 
     for (Component* c : { (Component*) &blockBox, (Component*) &lowNoteBox, (Component*) &highNoteBox, (Component*) &stepBox,
-                          (Component*) &tailBox, (Component*) &aliasToggle, (Component*) &denormalToggle, (Component*) &nanToggle })
+                          (Component*) &tailBox, (Component*) &levelBox, (Component*) &aliasToggle, (Component*) &denormalToggle, (Component*) &nanToggle })
         c->setEnabled (! running);
     for (auto* b : rateButtons) b->setEnabled (! running);
 }
@@ -490,16 +500,18 @@ void MainComponent::runFromCommandLine (const StringArray& args)
         if (f->getName() == "VST3")
             known.scanAndAddFile (file.getFullPathName(), true, found, *f);
 
-    for (auto* d : found)
-        if (d->isInstrument)
-        {
-            choose (*d);
-            picker->select (d->fileOrIdentifier);
-            startRun();
-            return;
-        }
+    const PluginDescription* pick = found.isEmpty() ? nullptr : found[0];
+    for (auto* d : found) if (d->isInstrument) { pick = d; break; }
 
-    appendLog ("No VST3 instrument in " + file.getFullPathName());
+    if (pick != nullptr)
+    {
+        choose (*pick);
+        picker->select (pick->fileOrIdentifier);
+        startRun();
+        return;
+    }
+
+    appendLog ("No VST3 plug-in in " + file.getFullPathName());
     if (quitAfterRun) JUCEApplication::quit();
 }
 
@@ -539,7 +551,7 @@ void MainComponent::resized()
     left.removeFromBottom (10);
 
     const int rowH = 26, labelW = 92;
-    auto settings = left.removeFromBottom (rowH * 6 + 30);
+    auto settings = left.removeFromBottom (rowH * 7 + 30);
     settingsTitle.setBounds (settings.removeFromTop (26));
 
     auto line = settings.removeFromTop (rowH);
@@ -565,6 +577,10 @@ void MainComponent::resized()
     line = settings.removeFromTop (rowH);
     tailLabel.setBounds (line.removeFromLeft (labelW));
     tailBox.setBounds (line.removeFromLeft (90).reduced (0, 2));
+
+    line = settings.removeFromTop (rowH);
+    levelLabel.setBounds (line.removeFromLeft (labelW));
+    levelBox.setBounds (line.removeFromLeft (140).reduced (0, 2));
 
     line = settings.removeFromTop (rowH);
     testsLabel.setBounds (line.removeFromLeft (labelW - 40));

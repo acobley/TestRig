@@ -30,6 +30,10 @@ struct TestSettings
     std::vector<double> sampleRates { 44100.0, 96000.0 };
     int blockSize = 512;
 
+    // Effects get test audio instead of MIDI: sine tones at the swept notes'
+    // pitches, at this peak level (each tone of a chord shares it)
+    float fxInputDb = -6.0f;
+
     // Aliasing sweep
     int lowNote = 36, highNote = 108, noteStep = 1;
     int velocity = 100;
@@ -131,6 +135,7 @@ struct NaNResult
 struct TestReport
 {
     juce::PluginDescription plugin;
+    bool isEffect = false;      // tested with audio in rather than MIDI notes
     TestSettings settings;
     juce::Time started;
     double secondsTaken = 0;

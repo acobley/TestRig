@@ -6,7 +6,9 @@
 #include <functional>
 
 //==============================================================================
-/** Runs the three tests on one plug-in instance, offline (as fast as the
+/** Runs the three tests on one plug-in instance, an instrument (played with
+    MIDI notes) or an effect (fed sine tones at the same notes' pitches, plus
+    test signals of its own in the NaN/Inf cases), offline (as fast as the
     plug-in can go, not in real time), on whatever thread calls run().
 
     The instance must be created, and later deleted, on the message thread;
@@ -36,6 +38,15 @@ private:
     struct Stopped {};
 
     using Events = std::vector<std::pair<juce::int64, juce::MidiMessage>>;
+    using InputFn = std::function<float (juce::int64 position, int channel)>;
+
+    /** What a render plays: MIDI events, and (for an effect) its audio input. */
+    struct Script
+    {
+        Events events;
+        InputFn input;
+    };
+
     using BlockFn = std::function<void (juce::int64 position, const float* const* out, int numOut, int numSamples, double micros)>;
 
     juce::AudioPluginInstance& plugin;
@@ -45,7 +56,8 @@ private:
     std::atomic<bool> stopRequested { false };
 
     juce::MemoryBlock originalState;
-    int numChannels = 2, numOutputs = 2;
+    bool isEffect = false;
+    int numChannels = 2, numOutputs = 2, numInputs = 0;
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     double currentRate = 0;
@@ -64,10 +76,23 @@ private:
 
     /** Renders `total` samples in blocks of up to `blockSize`, delivering the
         events at their sample positions. Every output sample is checked. */
-    SampleCheck::Tally render (juce::int64 total, const Events&, int blockSize, const BlockFn& = {});
+    SampleCheck::Tally render (juce::int64 total, const Script&, int blockSize, const BlockFn& = {});
+    SampleCheck::Tally render (juce::int64 total, const Events& e, int blockSize, const BlockFn& f = {})
+    {
+        return render (total, Script { e, {} }, blockSize, f);
+    }
 
-    /** One processBlock of n samples (n <= the prepared maximum). */
-    double processOnce (int n, const juce::MidiBuffer&);
+    /** One processBlock of n samples (n <= the prepared maximum), its input
+        filled from `input` (or silent), starting at `position`. */
+    double processOnce (int n, const juce::MidiBuffer&, juce::int64 position = 0, const InputFn* input = nullptr);
+
+    /** "Play these notes from `on` to `off`": note-ons and offs for an
+        instrument; for an effect, sine tones at those pitches, gated, sharing
+        the FX input level. */
+    Script play (std::vector<int> notes, juce::int64 on, juce::int64 off, int velocity) const;
+
+    /** A tone generator at the current rate: sum of sines, gated to [on, off). */
+    InputFn tones (std::vector<double> hz, float peak, juce::int64 on, juce::int64 off) const;
 
     void setProgress (double withinPhase, const juce::String& status);
     void checkStop() const { if (stopRequested) throw Stopped{}; }
@@ -79,5 +104,5 @@ private:
 
     void denormalPass (DenormalRun&, bool flushToZero, std::vector<float>* keep,
                        const std::vector<float>* compareWith, juce::int64& firstDifference,
-                       const Events&, juce::int64 total, int blockSize);
+                       const Script&, juce::int64 total, int blockSize);
 };

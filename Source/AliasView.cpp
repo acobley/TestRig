@@ -261,7 +261,7 @@ void AliasView::paintSpectrogram (Graphics& g)
 {
     auto* rt = rate();
     sectionTitle (g, specArea.withHeight (20), "Sweep spectrogram",
-                  "each column is one note's spectrum. Harmonics fan upwards as the notes rise; aliases fold back and run the other way.");
+                  String (report != nullptr && report->isEffect ? "each column is the output for one input sine." : "each column is one note's spectrum.") + " Harmonics fan upwards as the notes rise; aliases fold back and run the other way.");
 
     const auto p = spectrogramPlot();
     if (rt == nullptr) return;
@@ -273,8 +273,8 @@ void AliasView::paintSpectrogram (Graphics& g)
                            : Theme::niceTicks (0, p.y1, 6);
 
     p.drawGrid (g, xt, yt, [] (double n) { return noteLabel ((int) n); },
-                [] (double f) { return f >= 1000 ? String (f / 1000.0, 0) + "k" : String ((int) f); },
-                "Note", "Frequency (Hz)");
+                [] (double f) { return f >= 1000 ? String (roundToInt (f / 1000.0)) + "k" : String ((int) f); },
+                report->isEffect ? "Input tone (at this note's pitch)" : "Note", "Frequency (Hz)");
 
     {
         Graphics::ScopedSaveState s (g);
@@ -325,7 +325,8 @@ void AliasView::paintChart (Graphics& g)
 {
     auto* rt = rate();
     auto titleRow = chartArea.withHeight (20);
-    sectionTitle (g, titleRow, "Worst alias spur per note", "dB below the strongest harmonic; higher is worse");
+    sectionTitle (g, titleRow, report->isEffect ? "Worst alias spur per input tone" : "Worst alias spur per note",
+                  "dB below the strongest harmonic; higher is worse");
 
     const auto p = chartPlot();
     if (rt == nullptr) return;
@@ -398,7 +399,8 @@ void AliasView::paintSpectrum (Graphics& g)
 
     const auto& n = rt->notes[(size_t) selectedNote];
     auto titleRow = spectrumArea.withHeight (20);
-    sectionTitle (g, titleRow, "Spectrum of " + noteLabel (n.note) + " at " + String (rt->sampleRate / 1000.0, 1) + " kHz",
+    sectionTitle (g, titleRow, (report->isEffect ? "Output for a " + Theme::formatHz (n.expectedF0) + " input tone (" + noteLabel (n.note) + ")"
+                                                 : "Spectrum of " + noteLabel (n.note)) + " at " + String (rt->sampleRate / 1000.0, 1) + " kHz",
                   n.silent ? String ("silent: not judged")
                            : "f0 " + Theme::formatHz (n.measuredF0) + ",  worst spur " + String (n.worstSpurDbc, 1) + " dBc at "
                              + Theme::formatHz (n.worstSpurHz) + ",  all non-harmonic energy " + String (n.inharmonicDbc, 1) + " dBc.  Click a note above to change.");

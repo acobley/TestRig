@@ -87,6 +87,8 @@ public:
                 p->setValueNotifyingHost (in.readFloat());
     }
 
+    using AudioProcessor::processBlock;
+
     void processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi) override
     {
         // NB: deliberately no ScopedNoDenormals

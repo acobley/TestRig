@@ -8,6 +8,7 @@
 //     --tail 20               seconds of silent tail in the denormal test
 //     --only aliasing,denormals,nan
 //     --params 256            most parameters to try at their extremes
+//     --level -6              an effect's test-tone level, dBFS peak
 //     --set "Name=0.5"        set a parameter (normalised 0-1) before testing; repeatable
 //     --csv <folder>          also write aliasing.csv and nan-cases.csv there
 //
@@ -29,7 +30,7 @@ int main (int argc, char* argv[])
     if (args.isEmpty() || args[0].startsWith ("-"))
     {
         std::cerr << "usage: TestRigCli <plugin.vst3> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
-                     "                   [--tail 20] [--only aliasing,denormals,nan] [--params 256] [--csv folder]\n";
+                     "                   [--tail 20] [--only aliasing,denormals,nan] [--params 256] [--level -6] [--set Name=0.5] [--csv folder]\n";
         return 2;
     }
 
@@ -46,6 +47,7 @@ int main (int argc, char* argv[])
     if (auto v = value ("--step"); v.isNotEmpty())   s.noteStep = v.getIntValue();
     if (auto v = value ("--tail"); v.isNotEmpty())   s.denormalTailSeconds = v.getDoubleValue();
     if (auto v = value ("--params"); v.isNotEmpty()) s.maxParameters = v.getIntValue();
+    if (auto v = value ("--level"); v.isNotEmpty())  s.fxInputDb = v.getFloatValue();
     if (auto v = value ("--only"); v.isNotEmpty())
     {
         s.runAliasing = v.contains ("alias");
@@ -68,6 +70,7 @@ int main (int argc, char* argv[])
         return 2;
     }
 
+    // an instrument if the file holds one, otherwise the (first) effect
     const PluginDescription* desc = found[0];
     for (auto* d : found) if (d->isInstrument) { desc = d; break; }
 
@@ -84,10 +87,10 @@ int main (int argc, char* argv[])
         if (args[i] != "--set") continue;
         const auto name = args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim();
         const auto val = args[i + 1].fromFirstOccurrenceOf ("=", false, false).getFloatValue();
-        bool found = false;
+        bool matched = false;
         for (auto* p : instance->getParameters())
-            if (p->getName (256).equalsIgnoreCase (name)) { p->setValue (jlimit (0.0f, 1.0f, val)); found = true; }
-        if (! found) { std::cerr << "No parameter called " << name << "\n"; return 2; }
+            if (p->getName (256).equalsIgnoreCase (name)) { p->setValue (jlimit (0.0f, 1.0f, val)); matched = true; }
+        if (! matched) { std::cerr << "No parameter called " << name << "\n"; return 2; }
     }
 
     TestReport report;

@@ -1,13 +1,14 @@
 # TestRig
 
-A desktop app that loads a VST3 instrument, plays it with MIDI, renders its
-output offline and tests it for three faults, with graphs of what it found:
+A desktop app that loads a VST3 instrument or effect, drives it (MIDI notes
+for an instrument, test audio for an effect), renders its output offline and
+tests it for three faults, with graphs of what it found:
 
 | Test | What it does | Fails when |
 |---|---|---|
-| **Aliasing** | Plays each note of a sweep (default C2-C8, every semitone) at each ticked sample rate. FFTs the instrument's own output (4-term Blackman-Harris, 3 averaged frames, ~2.7 Hz bins), finds the fundamental, and treats every peak that is not a whole multiple of it as an alias. | The worst non-harmonic spur is above -40 dBc (warn above -60 dBc), relative to the strongest harmonic. |
-| **Denormals** | Plays a chord for 1 s, releases it, then renders 20 s of silence. Does it three times: host flush-to-zero off, off again, then on. Times every block and checks every sample. | The silent tail costs >1.5x more CPU with FTZ off than on. Warns if the output differs with FTZ on vs off (it computes with denormals and has no FTZ guard of its own), if it outputs denormal samples, or if it never reaches exact zero. |
-| **NaN / Inf** | Checks every output sample of every render, plus ~50 edge cases: 22.05-192 kHz, block sizes 1 to 8192 and random, a 0-sample block, a rate change mid-note, extreme MIDI (notes 0/127, all 128 notes, 200 retriggers, pitch bend, sustain, All Notes Off, every channel), reset() mid-note, and **every parameter at its minimum and maximum**, all at min, all at max and 8 random settings. | Any NaN or Inf anywhere. Warns if the output blows past +60 dBFS. |
+| **Aliasing** | Plays each note of a sweep (default C2-C8, every semitone) at each ticked sample rate; an effect is fed a sine at each note's pitch instead, at the **FX input** level. FFTs the output (4-term Blackman-Harris, 3 averaged frames, ~2.7 Hz bins), finds the fundamental, and treats every peak that is not a whole multiple of it as an alias. | The worst non-harmonic spur is above -40 dBc (warn above -60 dBc), relative to the strongest harmonic. |
+| **Denormals** | Plays a chord for 1 s (an effect: the same four pitches as sines), stops it, then renders 20 s of silence. Does it three times: host flush-to-zero off, off again, then on. Times every block and checks every sample. | The silent tail costs >1.5x more CPU with FTZ off than on. Warns if the output differs with FTZ on vs off (it computes with denormals and has no FTZ guard of its own), if it outputs denormal samples, or if it never reaches exact zero. |
+| **NaN / Inf** | Checks every output sample of every render, plus ~50 edge cases: 22.05-192 kHz, block sizes 1 to 8192 and random, a 0-sample block, a rate change mid-note, extreme MIDI (notes 0/127, all 128 notes, 200 retriggers, pitch bend, sustain, All Notes Off, every channel), reset() mid-note, and **every parameter at its minimum and maximum**. An effect gets 11 input signals instead of the MIDI cases (unless it takes MIDI): a 0 dBFS sine, +12 dBFS, a full-scale square, a tone at 0.45 x the sample rate, the Nyquist pattern, a sweep to Nyquist, a DC step, an impulse, white noise, denormal input, and a sine stopped dead, all at min, all at max and 8 random settings. | Any NaN or Inf anywhere. Warns if the output blows past +60 dBFS. |
 
 ## Build
 
@@ -23,15 +24,20 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
 
 ## Using it
 
-1. **Pick an instrument** on the left. The first launch scans the standard
+1. **Pick an instrument or an effect** on the left: they are on separate
+   **Instruments** and **Effects** tabs. The first launch scans the standard
    VST3 folders. **Add .vst3...** takes a bundle from anywhere, such as a
-   plug-in's own build folder, without installing it.
+   plug-in's own build folder, without installing it, and switches to its tab.
 2. **Edit patch...** opens the instrument's editor. Tests use the patch as it
    is when you press Run, and restore it afterwards. For the aliasing test
    use a plain patch: one oscillator, filter open, no unison, detune, chorus,
    noise or ring mod, since anything that is not a harmonic of the note counts
    against it. (A sub-oscillator an octave or two down, or the whole patch
-   transposed by octaves, is recognised.)
+   transposed by octaves, is recognised.) For an effect, turn off anything
+   that adds non-harmonic sound by design: modulation, noise, pitch shifting,
+   long reverb tails between tones. Harmonic distortion is fine: only what is
+   *not* a multiple of the input tone counts. Raise **FX input** to drive a
+   saturator harder.
 3. Choose the settings and press **Run Tests**. A full run of a light synth
    takes 10-60 s.
 4. **Export Report...** writes PNGs of every tab, `summary.txt`,
@@ -69,21 +75,24 @@ build/TestRigCli_artefacts/Release/TestRigCli ~/Library/Audio/Plug-Ins/VST3/R2Sy
 ```
 
 The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
-`--only aliasing,denormals,nan` picks tests. `--set "Name=0.5"` sets a
+`--only aliasing,denormals,nan` picks tests. `--level -6` sets an effect's test-tone level. `--set "Name=0.5"` sets a
 parameter (0-1) first. The app takes `TestRig <plugin.vst3> --export <folder> --quit`
 to run, save the report and quit.
 
-## FaultySynth
+## FaultySynth and FaultyFX
 
-`tests/FaultySynth` is a deliberately broken VST3 instrument, built alongside
-(not installed), used to check that the tests catch what they claim:
+`tests/FaultySynth` and `tests/FaultyFX` are a deliberately broken VST3
+instrument and effect, built alongside (not installed), used to check that
+the tests catch what they claim:
 
-- a naive saw (aliasing; set **Oscillator** to PolyBLEP for a cleaner one)
-- 64 unflushed one-pole smoothers per voice with no `ScopedNoDenormals`
-  (denormals; turn off **Denormal trap**)
-- **Resonance** at maximum divides by zero (NaN)
+- aliasing: FaultySynth's naive saw (set **Oscillator** to PolyBLEP for a
+  cleaner one), FaultyFX's hard clipper with no oversampling (**Drive** 0 is clean)
+- denormals: 64 unflushed one-pole smoothers with no `ScopedNoDenormals`
+  (turn off **Denormal trap**)
+- NaN: **Resonance** at maximum divides by zero
 
-`./build.sh --test` runs it and expects all three to fail.
+`./build.sh --test` runs both, expects all three tests to fail, and checks
+that they pass with the faults switched off.
 
 ## Limits
 
@@ -92,4 +101,7 @@ to run, save the report and quit.
 - Tests run offline, as fast as the plug-in can go. The block times are
   relative (FTZ on vs off, before vs after), not real-time headroom.
 - Only the main output bus is checked, at most its first two channels for
-  the spectra.
+  the spectra. An effect's side-chain inputs are switched off.
+- An effect with a long tail (reverb, delay) gets up to 3 s to go quiet
+  between aliasing tones, then a reset(); anything still ringing counts as
+  non-harmonic. Set it dry or short for the aliasing test.

@@ -4,9 +4,10 @@
 #include <atomic>
 
 //==============================================================================
-/** The instrument list: the VST3 instruments in the known-plug-in list,
-    a search box, Scan (the standard VST3 folders) and Add (one .vst3 bundle,
-    e.g. straight out of a build folder, without installing it).
+/** The plug-in list, with an Instruments tab and an Effects tab over the
+    VST3s in the known-plug-in list, a search box, Scan (the standard VST3
+    folders) and Add (one .vst3 bundle, e.g. straight out of a build folder,
+    without installing it).
 
     A plug-in that crashes the scan is noted in the dead-man's-pedal file and
     skipped the next time, so a relaunch carries on past it.
@@ -26,6 +27,7 @@ public:
 
     void scan();
     void addFile();
+    /** Selects it, switching to the tab it's on. */
     void select (const juce::String& fileOrIdentifier);
 
     void resized() override;
@@ -37,7 +39,10 @@ private:
     const juce::File deadMansPedal;
 
     juce::Array<juce::PluginDescription> shown;
+    juce::TabbedButtonBar kindTabs { juce::TabbedButtonBar::TabsAtTop };
+    bool showEffects = false;
     juce::TextEditor search;
+    std::unique_ptr<juce::ChangeListener> tabWatcher;
     juce::ListBox list { "Instruments", this };
     juce::TextButton scanButton { "Scan" }, addButton { "Add .vst3..." };
     double progress = 0;

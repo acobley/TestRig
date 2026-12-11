@@ -27,6 +27,8 @@ namespace
 
     String noteName (int n) { return MidiMessage::getMidiNoteName (n, true, true, 4); }
 
+    String hzName (double hz) { return hz >= 1000 ? String (hz / 1000.0, 2) + " kHz" : String (hz, 1) + " Hz"; }
+
     /** Restores the thread's FTZ state when it goes out of scope. */
     struct FtzState
     {
@@ -67,16 +69,24 @@ TestRunner::TestRunner (AudioPluginInstance& p, TestSettings s, ProgressFn pf, L
 
 bool TestRunner::setUpBuses (String& error)
 {
-    // An instrument gets no audio in. Ask for the main output in stereo and
-    // every input bus (side-chains) off; if the plug-in won't have that, try
-    // just the inputs off; if not even that, leave it as it comes.
+    isEffect = ! plugin.getPluginDescription().isInstrument;
+
+    // An instrument gets no audio in: main output stereo, every input bus off.
+    // An effect: main input and output stereo, side-chains off. If the
+    // plug-in won't have that, try just the extra buses off; if not even
+    // that, leave it as it comes.
     auto layout = plugin.getBusesLayout();
-    for (auto& in : layout.inputBuses)
-        in = AudioChannelSet::disabled();
+    for (int i = 0; i < layout.inputBuses.size(); ++i)
+        if (! isEffect || i > 0)
+            layout.inputBuses.getReference (i) = AudioChannelSet::disabled();
+    for (int i = 1; i < layout.outputBuses.size(); ++i)
+        layout.outputBuses.getReference (i) = AudioChannelSet::disabled();
 
     auto stereo = layout;
     if (! stereo.outputBuses.isEmpty())
         stereo.outputBuses.getReference (0) = AudioChannelSet::stereo();
+    if (isEffect && ! stereo.inputBuses.isEmpty())
+        stereo.inputBuses.getReference (0) = AudioChannelSet::stereo();
 
     if (! plugin.setBusesLayout (stereo))
         plugin.setBusesLayout (layout);
@@ -85,6 +95,7 @@ bool TestRunner::setUpBuses (String& error)
     if (numOutputs <= 0)
         numOutputs = plugin.getTotalNumOutputChannels();
 
+    numInputs = isEffect ? plugin.getMainBusNumInputChannels() : 0;
     numChannels = jmax (plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels());
 
     if (numOutputs <= 0)
@@ -93,9 +104,17 @@ bool TestRunner::setUpBuses (String& error)
         return false;
     }
 
-    log ("Buses: " + String (plugin.getTotalNumInputChannels()) + " in, "
+    if (isEffect && numInputs <= 0)
+    {
+        error = "The effect has no audio input to feed.";
+        return false;
+    }
+
+    log (String (isEffect ? "Effect" : "Instrument") + ". Buses: " + String (plugin.getTotalNumInputChannels()) + " in, "
          + String (plugin.getTotalNumOutputChannels()) + " out; testing the main output's "
-         + String (numOutputs) + " channel(s)");
+         + String (numOutputs) + " channel(s)"
+         + (isEffect ? ", feeding test audio into the main input's " + String (numInputs) + " at "
+                       + String (roundToInt (settings.fxInputDb)) + " dBFS peak" : String()));
     return true;
 }
 
@@ -119,7 +138,7 @@ void TestRunner::restoreState()
         plugin.setStateInformation (originalState.getData(), (int) originalState.getSize());
 }
 
-double TestRunner::processOnce (int n, const MidiBuffer& events)
+double TestRunner::processOnce (int n, const MidiBuffer& events, int64 position, const InputFn* input)
 {
     jassert (n <= buffer.getNumSamples());
 
@@ -128,6 +147,14 @@ double TestRunner::processOnce (int n, const MidiBuffer& events)
     view.clear();
     midi = events;
 
+    if (input != nullptr && *input)
+        for (int ch = 0; ch < numInputs; ++ch)
+        {
+            float* d = view.getWritePointer (ch);
+            for (int i = 0; i < n; ++i)
+                d[i] = (*input) (position + i, ch);
+        }
+
     const auto t0 = Time::getHighResolutionTicks();
     plugin.processBlock (view, midi);
     const auto t1 = Time::getHighResolutionTicks();
@@ -135,14 +162,14 @@ double TestRunner::processOnce (int n, const MidiBuffer& events)
     return Time::highResolutionTicksToSeconds (t1 - t0) * 1.0e6;
 }
 
-SampleCheck::Tally TestRunner::render (int64 total, const Events& events, int blockSize, const BlockFn& onBlock)
+SampleCheck::Tally TestRunner::render (int64 total, const Script& script, int blockSize, const BlockFn& onBlock)
 {
     SampleCheck::Tally tally;
     MidiBuffer blockMidi;
     size_t next = 0;
 
     // events must be in time order
-    Events sorted (events);
+    Events sorted (script.events);
     std::stable_sort (sorted.begin(), sorted.end(), [] (auto& a, auto& b) { return a.first < b.first; });
 
     for (int64 pos = 0; pos < total;)
@@ -157,7 +184,7 @@ SampleCheck::Tally TestRunner::render (int64 total, const Events& events, int bl
             ++next;
         }
 
-        const double us = processOnce (n, blockMidi);
+        const double us = processOnce (n, blockMidi, pos, &script.input);
         const float* const* out = buffer.getArrayOfReadPointers();
         tally.scan (out, numOutputs, n, pos);
 
@@ -168,6 +195,39 @@ SampleCheck::Tally TestRunner::render (int64 total, const Events& events, int bl
     }
 
     return tally;
+}
+
+TestRunner::InputFn TestRunner::tones (std::vector<double> hz, float peak, int64 on, int64 off) const
+{
+    const double sr = currentRate;
+    const float each = peak / (float) jmax ((size_t) 1, hz.size());
+    return [hz, each, on, off, sr] (int64 pos, int) -> float
+    {
+        if (pos < on || pos >= off) return 0.0f;
+        double v = 0;
+        for (double f : hz)
+            v += std::sin (MathConstants<double>::twoPi * std::fmod (f * (double) (pos - on) / sr, 1.0));
+        return (float) (v * each);
+    };
+}
+
+TestRunner::Script TestRunner::play (std::vector<int> notes, int64 on, int64 off, int velocity) const
+{
+    Script s;
+    if (! isEffect)
+    {
+        for (int n : notes)
+        {
+            s.events.push_back ({ on,  MidiMessage::noteOn (1, n, (uint8) velocity) });
+            s.events.push_back ({ off, MidiMessage::noteOff (1, n) });
+        }
+        return s;
+    }
+
+    std::vector<double> hz;
+    for (int n : notes) hz.push_back (MidiMessage::getMidiNoteInHertz (n));
+    s.input = tones (hz, Decibels::decibelsToGain (settings.fxInputDb), on, off);
+    return s;
 }
 
 void TestRunner::setProgress (double withinPhase, const String& status)
@@ -199,7 +259,9 @@ void TestRunner::run (TestReport& report)
     FtzState ftzOff (false);
 
     String error;
-    if (! setUpBuses (error))
+    const bool ok = setUpBuses (error);
+    report.isEffect = isEffect;
+    if (! ok)
     {
         report.error = error;
         return;
@@ -278,9 +340,10 @@ void TestRunner::runAliasing (AliasResult& result)
              + " (" + String (sr / rate.fftSize, 2) + " Hz bins)");
 
         // settle anything the plug-in does on start-up
-        noteSighting ("Aliasing sweep, start-up silence at " + rateName (sr), render ((int64) (0.2 * sr), {}, settings.blockSize));
+        noteSighting ("Aliasing sweep, start-up silence at " + rateName (sr), render ((int64) (0.2 * sr), Events{}, settings.blockSize));
 
-        const int64 preroll = (int64) (0.25 * sr);
+        // past the attack (and any latency) before capturing
+        const int64 preroll = (int64) (0.25 * sr) + jmax (0, plugin.getLatencySamples());
         const int capture = HarmonicAnalysis::samplesNeeded (order, frames);
 
         for (int note : notes)
@@ -290,7 +353,8 @@ void TestRunner::runAliasing (AliasResult& result)
             std::vector<std::vector<float>> captured ((size_t) jmin (2, numOutputs));
             for (auto& c : captured) c.reserve ((size_t) capture);
 
-            Events on { { 0, MidiMessage::noteOn (1, note, (uint8) settings.velocity) } };
+            // an instrument plays the note; an effect is fed a sine at its pitch
+            const auto on = play ({ note }, 0, preroll + capture, settings.velocity);
             auto tally = render (preroll + capture, on, settings.blockSize,
                                  [&] (int64 pos, const float* const* out, int, int n, double)
                                  {
@@ -315,7 +379,7 @@ void TestRunner::runAliasing (AliasResult& result)
             for (int64 t = 0; t < maxTail && quietBlocks < 4; t += settings.blockSize)
             {
                 double blockPeak = 0;
-                auto tt = render (settings.blockSize, t == 0 ? off : Events{}, settings.blockSize,
+                auto tt = render (settings.blockSize, t == 0 && ! isEffect ? off : Events{}, settings.blockSize,
                                   [&] (int64, const float* const*, int, int, double) {});
                 blockPeak = tt.peak;
                 noteSighting ("Aliasing sweep, release of " + noteName (note) + " at " + rateName (sr), tt);
@@ -355,7 +419,7 @@ void TestRunner::runAliasing (AliasResult& result)
     if (sounding == 0)
     {
         result.verdict = Verdict::warn;
-        result.summary = "No note made a sound (all quieter than -90 dBFS), so nothing could be measured.";
+        result.summary = String (isEffect ? "No input tone came out" : "No note made a sound") + " (all quieter than -90 dBFS), so nothing could be measured.";
         return;
     }
 
@@ -364,11 +428,13 @@ void TestRunner::runAliasing (AliasResult& result)
                                                       : Verdict::pass;
 
     result.summary = "Worst non-harmonic spur " + String (worstDbc, 1) + " dBc at "
-                   + String (worstNote->worstSpurHz, 0) + " Hz, on " + noteName (worstNote->note)
+                   + String (roundToInt (worstNote->worstSpurHz)) + " Hz, "
+                   + (isEffect ? "from a " + hzName (worstNote->expectedF0) + " input tone (" + noteName (worstNote->note) + ")"
+                               : "on " + noteName (worstNote->note))
                    + " at " + rateName (worstRate) + ". "
                    + String (overWarn) + " of " + String (sounding) + " note tests above "
-                   + String (settings.aliasWarnDbc, 0) + " dBc, " + String (overFail) + " above "
-                   + String (settings.aliasFailDbc, 0) + " dBc.";
+                   + String (roundToInt (settings.aliasWarnDbc)) + " dBc, " + String (overFail) + " above "
+                   + String (roundToInt (settings.aliasFailDbc)) + " dBc.";
     log ("Aliasing: " + result.summary);
 }
 
@@ -377,7 +443,7 @@ void TestRunner::runAliasing (AliasResult& result)
 //==============================================================================
 void TestRunner::denormalPass (DenormalRun& run, bool flushToZero, std::vector<float>* keep,
                                const std::vector<float>* compareWith, int64& firstDifference,
-                               const Events& events, int64 total, int blockSize)
+                               const Script& events, int64 total, int blockSize)
 {
     run = {};
     run.hostFlushesToZero = flushToZero;
@@ -439,21 +505,20 @@ void TestRunner::runDenormals (DenormalResult& r)
    #endif
 
     const int64 total = (int64) ((r.noteOffSeconds + settings.denormalTailSeconds) * sr);
-    Events events;
-    addChord (events, (int64) (r.noteOnSeconds * sr), (int64) (r.noteOffSeconds * sr), { 48, 55, 60, 64 }, settings.velocity);
 
     restoreState();
     prepare (sr, bs);
 
+    // a chord (instrument) or the same pitches as sines (effect), then silence
+    const auto events = play ({ 48, 55, 60, 64 }, (int64) (r.noteOnSeconds * sr), (int64) (r.noteOffSeconds * sr), settings.velocity);
+
     log ("Denormal test at " + rateName (sr) + ", " + String (bs) + "-sample blocks, "
-         + String (settings.denormalTailSeconds, 0) + " s tail");
+         + String (roundToInt (settings.denormalTailSeconds)) + " s tail");
 
     // Warm-up, so the first timed run isn't paying for cold caches
     setProgress (0.0, "warming up");
     {
-        Events warm;
-        addChord (warm, 0, (int64) (0.3 * sr), { 60 }, settings.velocity);
-        render ((int64) (0.6 * sr), warm, bs);
+        render ((int64) (0.6 * sr), play ({ 60 }, 0, (int64) (0.3 * sr), settings.velocity), bs);
     }
 
     std::vector<float> reference;
@@ -505,6 +570,9 @@ void TestRunner::runDenormals (DenormalResult& r)
     const double tailAfter = r.noteOffSeconds + settings.denormalTailSeconds;
     const float ratioFTZ = r.tailMicrosFTZ > 0 ? r.tailMicros / r.tailMicrosFTZ : 1.0f;
     const float ratioSilent = r.silentMicros > 0 ? r.tailMicros / r.silentMicros : 1.0f;
+    const String stopped (isEffect ? "the input stops" : "the note-off"),
+                 sounding (isEffect ? "the input plays" : "the note sounds"),
+                 started (isEffect ? "any input" : "the first note");
 
     if (! r.deterministic)
     {
@@ -515,7 +583,7 @@ void TestRunner::runDenormals (DenormalResult& r)
     {
         const bool inTail = r.ftzDivergesAtSeconds >= r.noteOffSeconds;
         f.add (String ("[warn] Output changes when the host flushes denormals to zero, from ")
-               + String (r.ftzDivergesAtSeconds, 3) + " s (" + (inTail ? "after the note-off" : "while the note sounds")
+               + String (r.ftzDivergesAtSeconds, 3) + " s (" + (inTail ? "after " + stopped : "while " + sounding)
                + "). The plug-in computes with denormals and has no flush-to-zero guard of its own "
                  "(juce::ScopedNoDenormals or an FTZ/DAZ guard around process()).");
         v = worst (v, Verdict::warn);
@@ -540,7 +608,7 @@ void TestRunner::runDenormals (DenormalResult& r)
 
     if (ratioSilent > 2.0f && r.tailMicros - r.silentMicros > 2.0f)
     {
-        f.add ("[warn] After the notes stop, blocks cost " + String (ratioSilent, 1) + "x what they did before the first note ("
+        f.add ("[warn] After " + stopped + ", blocks cost " + String (ratioSilent, 1) + "x what they did before " + started + " ("
                + String (r.tailMicros, 1) + " vs " + String (r.silentMicros, 1) + " us). Fine for a reverb or delay "
                "still running; otherwise something never goes idle.");
         v = worst (v, Verdict::warn);
@@ -554,10 +622,10 @@ void TestRunner::runDenormals (DenormalResult& r)
     }
 
     if (r.silentAfterSeconds >= 0)
-        f.add ("[pass] Output reaches exact zero " + String (r.silentAfterSeconds - r.noteOffSeconds, 2) + " s after the note-off and stays there.");
+        f.add ("[pass] Output reaches exact zero " + String (r.silentAfterSeconds - r.noteOffSeconds, 2) + " s after " + stopped + " and stays there.");
     else if (r.finalPeak < 1.0e-7f)
     {
-        f.add ("[warn] Output never settles: " + String (tailAfter - r.noteOffSeconds, 0) + " s after the note-off it is still "
+        f.add ("[warn] Output never settles: " + String (roundToInt (tailAfter - r.noteOffSeconds)) + " s after " + stopped + " it is still "
                + dbString (r.finalPeak) + ", not zero. A tiny value that never dies away is the classic denormal trap.");
         v = worst (v, Verdict::warn);
     }
@@ -599,12 +667,26 @@ void TestRunner::runNaN (NaNResult& result)
     };
     std::vector<CaseSpec> specs;
 
-    // The usual: a chord, held then released
+    // The usual: a chord (or, into an effect, its pitches as sines), held then released
     const auto chordScript = [this] (double sr, int block, double hold = 0.4, double total = 0.7)
     {
-        Events ev;
-        addChord (ev, 0, (int64) (hold * sr), { 48, 60, 64, 67 }, settings.velocity);
-        return render ((int64) (total * sr), ev, block);
+        return render ((int64) (total * sr), play ({ 48, 60, 64, 67 }, 0, (int64) (hold * sr), settings.velocity), block);
+    };
+
+    // Middle C held for a long time: the first half of a "something happens mid-note" case...
+    const auto noteOn = [this] { return play ({ 60 }, 0, (int64) (3600.0 * currentRate), settings.velocity); };
+    // ...and the second half: let go of it (an effect hears it 0.1 s more, at the current rate)
+    const auto release = [this]
+    {
+        return isEffect ? play ({ 60 }, 0, (int64) (0.1 * currentRate), settings.velocity)
+                        : Script { { { 0, MidiMessage::noteOff (1, 60) } }, {} };
+    };
+    const auto merge = [] (SampleCheck::Tally a, const SampleCheck::Tally& b)
+    {
+        if (a.firstBadSample < 0 && b.firstBadSample >= 0) { a.firstBadSample = b.firstBadSample; a.firstBadChannel = b.firstBadChannel; }
+        a.nans += b.nans; a.infs += b.infs; a.subnormals += b.subnormals; a.samples += b.samples;
+        a.peak = jmax (a.peak, b.peak);
+        return a;
     };
 
     const auto standard = [this, baseRate, bs] { restoreState(); prepare (baseRate, bs); plugin.reset(); };
@@ -613,16 +695,12 @@ void TestRunner::runNaN (NaNResult& result)
     for (double sr : { 22050.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
         specs.push_back ({ "Sample rate", rateName (sr), [=] { restoreState(); prepare (sr, bs); plugin.reset(); return chordScript (sr, bs); } });
 
-    specs.push_back ({ "Sample rate", "Change while a note sounds", [=]
+    specs.push_back ({ "Sample rate", isEffect ? "Change while a tone plays" : "Change while a note sounds", [=]
     {
         standard();
-        Events on { { 0, MidiMessage::noteOn (1, 60, (uint8) settings.velocity) } };
-        auto t = render ((int64) (0.2 * baseRate), on, bs);
+        auto t = render ((int64) (0.2 * baseRate), noteOn(), bs);
         prepare (96000.0, bs);   // a host switching rate: release, prepare, carry on
-        auto u = render ((int64) (0.2 * 96000.0), { { 0, MidiMessage::noteOff (1, 60) } }, bs);
-        u.nans += t.nans; u.infs += t.infs; u.peak = jmax (u.peak, t.peak);
-        if (u.firstBadSample < 0 && t.firstBadSample >= 0) { u.firstBadSample = t.firstBadSample; u.firstBadChannel = t.firstBadChannel; }
-        return u;
+        return merge (t, render ((int64) (0.2 * 96000.0), release(), bs));
     } });
 
     // ---- block sizes
@@ -635,16 +713,17 @@ void TestRunner::runNaN (NaNResult& result)
         std::mt19937 rng (1234);
         SampleCheck::Tally all;
         MidiBuffer m;
+        const auto script = play ({ 48, 60, 64 }, 0, (int64) (0.4 * baseRate), settings.velocity);
         int64 pos = 0;
         while (pos < (int64) (0.7 * baseRate))
         {
             checkStop();
             const int n = 1 + (int) (rng() % 1024);
             m.clear();
-            if (pos == 0) for (int note : { 48, 60, 64 }) m.addEvent (MidiMessage::noteOn (1, note, (uint8) settings.velocity), 0);
-            if (pos < (int64) (0.4 * baseRate) && pos + n >= (int64) (0.4 * baseRate))
-                for (int note : { 48, 60, 64 }) m.addEvent (MidiMessage::noteOff (1, note), (int) ((int64) (0.4 * baseRate) - pos));
-            processOnce (n, m);
+            for (auto& [t, msg] : script.events)
+                if (t >= pos && t < pos + n)
+                    m.addEvent (msg, (int) (t - pos));
+            processOnce (n, m, pos, &script.input);
             all.scan (buffer.getArrayOfReadPointers(), numOutputs, n, pos);
             pos += n;
         }
@@ -660,17 +739,17 @@ void TestRunner::runNaN (NaNResult& result)
     specs.push_back ({ "Block size", "A zero-length block mid-note", [=]
     {
         standard();
-        Events on { { 0, MidiMessage::noteOn (1, 60, (uint8) settings.velocity) } };
-        auto t = render ((int64) (0.2 * baseRate), on, bs);
+        auto t = render ((int64) (0.2 * baseRate), noteOn(), bs);
         processOnce (0, {});
-        auto u = render ((int64) (0.3 * baseRate), { { 0, MidiMessage::noteOff (1, 60) } }, bs);
-        u.nans += t.nans; u.infs += t.infs; u.peak = jmax (u.peak, t.peak);
-        return u;
+        return merge (t, render ((int64) (0.3 * baseRate), release(), bs));
     } });
 
     // ---- MIDI
+    // (an effect only gets these if it takes MIDI at all)
     const auto midiCase = [&] (const String& name, std::function<Events (double)> make, double seconds = 0.7)
     {
+        if (isEffect && ! plugin.acceptsMidi())
+            return;
         specs.push_back ({ "MIDI", name, [=] { standard(); return render ((int64) (seconds * baseRate), make (baseRate), bs); } });
     };
 
@@ -736,18 +815,66 @@ void TestRunner::runNaN (NaNResult& result)
         return e;
     });
 
+    // ---- input signals (effects): what a host's audio can throw at it
+    if (isEffect)
+    {
+        const auto inputCase = [&] (const String& name, double seconds, std::function<InputFn (double sr)> make)
+        {
+            specs.push_back ({ "Input signal", name, [=]
+            {
+                standard();
+                return render ((int64) (seconds * baseRate), Script { {}, make (baseRate) }, bs);
+            } });
+        };
+        const auto sine = [] (double hz, float amp, double sr, double seconds = 1.0e9)
+        {
+            return InputFn ([=] (int64 p, int) { return p < (int64) (seconds * sr) ? amp * (float) std::sin (MathConstants<double>::twoPi * std::fmod (hz * (double) p / sr, 1.0)) : 0.0f; });
+        };
+        const float level = Decibels::decibelsToGain (settings.fxInputDb);
+
+        inputCase ("Full-scale sine, 1 kHz (0 dBFS)", 1.0, [=] (double sr) { return sine (1000.0, 1.0f, sr); });
+        inputCase ("Hot input: +12 dBFS sine, 100 Hz", 1.0, [=] (double sr) { return sine (100.0, 4.0f, sr); });
+        inputCase ("Full-scale square, 100 Hz", 1.0, [] (double sr)
+        {
+            return InputFn ([sr] (int64 p, int) { return std::fmod (100.0 * (double) p / sr, 1.0) < 0.5 ? 1.0f : -1.0f; });
+        });
+        inputCase ("Tone at 0.45 x the sample rate", 1.0, [=] (double sr) { return sine (0.45 * sr, level, sr); });
+        inputCase ("Nyquist: +1, -1, +1...", 1.0, [] (double) { return InputFn ([] (int64 p, int) { return (p & 1) ? -1.0f : 1.0f; }); });
+        inputCase ("Sweep 20 Hz to Nyquist in 2 s", 2.5, [=] (double sr)
+        {
+            return InputFn ([=] (int64 p, int)
+            {
+                const double t = (double) p / sr, T = 2.0, f0 = 20.0, f1 = sr / 2;
+                if (t >= T) return 0.0f;
+                const double k = std::log (f1 / f0) / T;
+                return level * (float) std::sin (MathConstants<double>::twoPi * f0 * (std::exp (k * t) - 1.0) / k);
+            });
+        });
+        inputCase ("DC step: 1.0 for 0.5 s, then 0", 1.5, [] (double sr) { return InputFn ([sr] (int64 p, int) { return p < (int64) (0.5 * sr) ? 1.0f : 0.0f; }); });
+        inputCase ("One full-scale impulse, then silence", 2.0, [] (double) { return InputFn ([] (int64 p, int) { return p == 0 ? 1.0f : 0.0f; }); });
+        inputCase ("White noise at 0 dBFS", 1.0, [] (double)
+        {
+            return InputFn ([] (int64 p, int ch)
+            {
+                auto x = (uint32) (p * 2654435761u + (uint32) ch * 40503u);
+                x ^= x >> 13; x *= 0x5bd1e995u; x ^= x >> 15;
+                return (float) x / 4294967295.0f * 2.0f - 1.0f;
+            });
+        });
+        inputCase ("Denormal input: +-1e-40, 2 s", 2.0, [] (double) { return InputFn ([] (int64 p, int) { return (p & 1) ? -1.0e-40f : 1.0e-40f; }); });
+        inputCase ("A sine stopped dead, then 3 s of silence", 3.5, [=] (double sr) { return sine (440.0, level, sr, 0.5); });
+    }
+
     // ---- state
-    specs.push_back ({ "State", "10 s of silence from cold", [=] { standard(); return render ((int64) (10.0 * baseRate), {}, bs); } });
-    specs.push_back ({ "State", "One note held for 10 s", [=] { standard(); return chordScript (baseRate, bs, 10.0, 11.0); } });
-    specs.push_back ({ "State", "reset() while a note sounds", [=]
+    specs.push_back ({ "State", "10 s of silence from cold", [=] { standard(); return render ((int64) (10.0 * baseRate), Events{}, bs); } });
+    specs.push_back ({ "State", isEffect ? "A chord of sines held for 10 s" : "One chord held for 10 s",
+                       [=] { standard(); return chordScript (baseRate, bs, 10.0, 11.0); } });
+    specs.push_back ({ "State", isEffect ? "reset() while a tone plays" : "reset() while a note sounds", [=]
     {
         standard();
-        Events on { { 0, MidiMessage::noteOn (1, 60, (uint8) settings.velocity) } };
-        auto t = render ((int64) (0.2 * baseRate), on, bs);
+        auto t = render ((int64) (0.2 * baseRate), noteOn(), bs);
         plugin.reset();
-        auto u = render ((int64) (0.3 * baseRate), { { 0, MidiMessage::noteOff (1, 60) } }, bs);
-        u.nans += t.nans; u.infs += t.infs; u.peak = jmax (u.peak, t.peak);
-        return u;
+        return merge (t, render ((int64) (0.3 * baseRate), release(), bs));
     } });
     specs.push_back ({ "State", "prepareToPlay twice without release", [=]
     {
@@ -776,9 +903,7 @@ void TestRunner::runNaN (NaNResult& result)
 
     const auto shortScript = [this, baseRate, bs]
     {
-        Events ev;
-        addChord (ev, 0, (int64) (0.25 * baseRate), { 48, 60, 72 }, settings.velocity);
-        return render ((int64) (0.45 * baseRate), ev, bs);
+        return render ((int64) (0.45 * baseRate), play ({ 48, 60, 72 }, 0, (int64) (0.25 * baseRate), settings.velocity), bs);
     };
 
     for (size_t t = 0; t < tested.size(); ++t)

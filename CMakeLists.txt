@@ -25,7 +25,7 @@ project(TestRig VERSION ${APP_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-option(TESTRIG_FIXTURE "Build FaultySynth, the deliberately broken instrument the tests are checked against" ON)
+option(TESTRIG_FIXTURE "Build FaultySynth and FaultyFX, the deliberately broken plug-ins the tests are checked against" ON)
 
 #-----------------------------------------------------------------------------
 # JUCE: -DJUCE_DIR=/path/to/JUCE for a local checkout, else fetched.
@@ -144,10 +144,30 @@ if(TESTRIG_FIXTURE)
         NEEDS_MIDI_INPUT    TRUE
         FORMATS             VST3
         PRODUCT_NAME        "FaultySynth"
+        BUNDLE_ID           com.aecobley.faultysynth
         COPY_PLUGIN_AFTER_BUILD FALSE)
     target_sources(FaultySynth PRIVATE tests/FaultySynth/FaultySynth.cpp)
     target_compile_definitions(FaultySynth PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(FaultySynth PRIVATE
+        juce::juce_audio_utils
+        PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+
+    # FaultyFX: the effect counterpart (tests/FaultyFX)
+    juce_add_plugin(FaultyFX
+        COMPANY_NAME        "${COMPANY_NAME}"
+        PLUGIN_MANUFACTURER_CODE Aeco
+        PLUGIN_CODE         Ftfx
+        IS_SYNTH            FALSE
+        NEEDS_MIDI_INPUT    FALSE
+        FORMATS             VST3
+        PRODUCT_NAME        "FaultyFX"
+        BUNDLE_ID           com.aecobley.faultyfx
+        COPY_PLUGIN_AFTER_BUILD FALSE)
+    target_sources(FaultyFX PRIVATE tests/FaultyFX/FaultyFX.cpp)
+    target_compile_definitions(FaultyFX PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(FaultyFX PRIVATE
         juce::juce_audio_utils
         PUBLIC
         juce::juce_recommended_config_flags

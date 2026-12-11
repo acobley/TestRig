@@ -93,7 +93,7 @@ void DenormalView::paint (Graphics& g)
         auto head = r.removeFromTop (26);
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
-        g.drawText ("Chord held 1-2 s, then " + String (report->settings.denormalTailSeconds, 0) + " s of silence at "
+        g.drawText (String (report->isEffect ? "Four sine tones fed in from 1-2 s" : "Chord held 1-2 s") + ", then " + String (roundToInt (report->settings.denormalTailSeconds)) + " s of silence at "
                     + String (d.sampleRate / 1000.0, 1) + " kHz, " + String (d.blockSize) + "-sample blocks. Run with the host's "
                     "flush-to-zero off (blue) and on (orange).", head, Justification::centredLeft);
 
@@ -160,8 +160,8 @@ void DenormalView::paint (Graphics& g)
         const auto p = timePlot();
         std::vector<double> yt;
         for (double v = p.y0; v <= p.y1 * 1.001; v *= 10) yt.push_back (v);
-        p.drawGrid (g, Theme::niceTicks (p.x0, p.x1, 10), yt, [] (double t) { return String (t, 0) + " s"; },
-                    [] (double us) { return us >= 1000 ? String (us / 1000, 0) + " ms" : String (us, us < 1 ? 1 : 0) + " us"; },
+        p.drawGrid (g, Theme::niceTicks (p.x0, p.x1, 10), yt, [] (double t) { return String (roundToInt (t)) + " s"; },
+                    [] (double us) { return us >= 1000 ? String (roundToInt (us / 1000)) + " ms" : String (us, us < 1 ? 1 : 0) + " us"; },
                     "", "Block time");
         markNotes (p);
         drawSeries (p, [] (const DenormalRun& r, size_t i) { return (double) jmax (0.01f, r.blockMicros[i]); });
@@ -181,7 +181,7 @@ void DenormalView::paint (Graphics& g)
 
         const auto p = levelPlot();
         p.drawGrid (g, Theme::niceTicks (p.x0, p.x1, 10), { -900, -750, -600, -450, -300, -150, 0 },
-                    [] (double t) { return String (t, 0) + " s"; }, [] (double v) { return String ((int) v); },
+                    [] (double t) { return String (roundToInt (t)) + " s"; }, [] (double v) { return String ((int) v); },
                     "Time", "dBFS");
 
         // the denormal range, and the exact-zero floor

@@ -7,8 +7,10 @@
 #   ./build.sh --debug         Debug build
 #   ./build.sh --xcode         generate build-xcode/TestRig.xcodeproj and open it
 #   ./build.sh --test          build, run the analysis unit tests, then run the
-#                              command-line tests against FaultySynth (the
-#                              deliberately broken instrument): they must FAIL
+#                              command-line tests against FaultySynth and
+#                              FaultyFX (the deliberately broken instrument and
+#                              effect): they must FAIL, and pass with the
+#                              faults switched off
 #   ./build.sh --clean         throw away build/ first
 #
 #   JUCE_DIR=/path/to/JUCE ./build.sh    use a JUCE checkout you already have,
@@ -78,6 +80,7 @@ else
 fi
 CLI="build/TestRigCli_artefacts/$CONFIG/TestRigCli"
 FAULTY="build/FaultySynth_artefacts/$CONFIG/VST3/FaultySynth.vst3"
+FAULTYFX="build/FaultyFX_artefacts/$CONFIG/VST3/FaultyFX.vst3"
 echo
 echo "Built: $APP"
 echo "       $CLI"
@@ -98,6 +101,19 @@ if [ "$TEST" = 1 ]; then
 	echo
 	echo "== FaultySynth with its faults switched off: denormals should PASS =="
 	"$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" | grep -E "^Denormals"
+
+	echo
+	echo "== FaultyFX: every test should FAIL =="
+	set +e
+	"$CLI" "$FAULTYFX" --step 6 --tail 8
+	code=$?
+	set -e
+	if [ "$code" != 1 ]; then echo "expected FAIL (exit 1), got exit $code"; exit 1; fi
+
+	echo
+	echo "== FaultyFX with its faults switched off: aliasing and denormals should PASS =="
+	echo "   (the NaN test always tries Resonance at maximum, so it can't be switched off)"
+	"$CLI" "$FAULTYFX" --only aliasing,denormals --step 6 --tail 8 --set "Drive=0" --set "Denormal trap=0" | grep -E "^OVERALL"
 	echo
 	echo "All good."
 fi
