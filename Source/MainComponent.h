@@ -44,7 +44,7 @@ private:
     juce::ComboBox blockBox, lowNoteBox, highNoteBox, stepBox, tailBox, levelBox;
     juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" }, responseToggle { "Response (FX)" };
 
-    juce::TextButton editButton { "Edit patch..." }, runButton { "Run Tests" }, stopButton { "Stop" }, exportButton { "Export Report..." };
+    juce::TextButton editButton { "Edit patch..." }, runButton { "Run Tests" }, stopButton { "Stop" }, exportButton { "Export..." }, pdfButton { "Save PDF..." };
     double progress = 0;
     juce::ProgressBar progressBar { progress };
     juce::Label statusLabel, loadedLabel;
@@ -79,7 +79,9 @@ private:
     void finishRun();
     void exportReport();
     void exportTo (juce::File folder);
-    juce::File exportAfterRun;
+    void savePdfAs();
+    bool savePdf (const juce::File&);
+    juce::File exportAfterRun, pdfAfterRun;
     bool quitAfterRun = false;
     void appendLog (const juce::String&);
     void updateButtons();

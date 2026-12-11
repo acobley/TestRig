@@ -86,7 +86,9 @@ target_sources(TestRig PRIVATE
     Source/AliasView.cpp
     Source/DenormalView.cpp
     Source/NaNView.cpp
-    Source/ResponseView.cpp)
+    Source/ResponseView.cpp
+    Source/PdfWriter.cpp
+    Source/ReportPdf.cpp)
 
 target_compile_definitions(TestRig PRIVATE
     ${HOST_DEFINITIONS}

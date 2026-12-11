@@ -48,8 +48,14 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
    saturator harder.
 3. Choose the settings and press **Run Tests**. A full run of a light synth
    takes 10-60 s.
-4. **Export Report...** writes PNGs of every tab, `summary.txt`,
-   `aliasing.csv`, `nan-cases.csv` and the log into a new folder.
+4. **Save PDF...** saves the report as one PDF (A4 landscape): the verdict
+   and the text summary first, then a page per results tab that ran
+   (Summary, Aliasing at the worst note, Denormals, NaN / Inf, and Response
+   for an effect), each with its verdict. The tabs are drawn at a fixed size,
+   so the PDF looks the same whatever the window's size.
+   **Export...** writes PNGs of every tab, `summary.txt`, `aliasing.csv`,
+   `nan-cases.csv` (and `response.csv` for an effect), the log and the same
+   PDF as `report.pdf` into a new folder.
 
 ### Reading the graphs
 
@@ -95,8 +101,8 @@ parameter (0-1) first. `--settle 1` is how long the message loop runs after the
 plug-in loads, before testing (see above). Both the CLI and the app take a
 `.vst3` or a `.component` path, or an Audio Unit identifier as the app's list
 stores it, such as `"AudioUnit:Synths/aumu,NTWS,KORG"`. The app takes
-`TestRig <plugin> [--set "Name=0.5"] --export <folder> --quit` to run, save
-the report and quit.
+`TestRig <plugin> [--set "Name=0.5"] [--export <folder>] [--pdf <file.pdf>] --quit`
+to run, save the report (a folder, a PDF or both) and quit.
 
 ## FaultySynth and FaultyFX
 

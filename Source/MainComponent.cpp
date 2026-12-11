@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "ReportText.h"
+#include "ReportPdf.h"
 
 using namespace juce;
 
@@ -161,9 +162,11 @@ MainComponent::MainComponent()
     runButton.setColour (TextButton::buttonColourId, Theme::series[0]);
     runButton.onClick = [this] { startRun(); };
     stopButton.onClick = [this] { if (run != nullptr) { run->stop(); stopButton.setEnabled (false); } };
-    exportButton.setTooltip ("Save the graphs (PNG), a text summary and CSV data to a folder");
+    exportButton.setTooltip ("Save the graphs (PNG), a text summary, CSV data and the PDF report to a folder");
     exportButton.onClick = [this] { exportReport(); };
-    for (auto* b : { &editButton, &runButton, &stopButton, &exportButton })
+    pdfButton.setTooltip ("Save the report as one PDF: the verdicts and summary, then a page per results tab");
+    pdfButton.onClick = [this] { savePdfAs(); };
+    for (auto* b : { &editButton, &runButton, &stopButton, &exportButton, &pdfButton })
         addAndMakeVisible (b);
 
     addAndMakeVisible (progressBar);
@@ -401,6 +404,7 @@ void MainComponent::updateButtons()
     stopButton.setEnabled (running);
     editButton.setEnabled (! running && ready);
     exportButton.setEnabled (! running && lastReport != nullptr);
+    pdfButton.setEnabled (! running && lastReport != nullptr);
     picker->setEnabled (! running);
 
     for (Component* c : { (Component*) &blockBox, (Component*) &lowNoteBox, (Component*) &highNoteBox, (Component*) &stepBox,
@@ -466,6 +470,11 @@ void MainComponent::finishRun()
 
     if (exportAfterRun != File())
         exportTo (std::exchange (exportAfterRun, File()));
+    if (pdfAfterRun != File())
+    {
+        const auto f = std::exchange (pdfAfterRun, File());
+        appendLog (savePdf (f) ? "PDF saved to " + f.getFullPathName() : "Couldn't save the PDF to " + f.getFullPathName());
+    }
     if (quitAfterRun)
         JUCEApplication::quit();
 }
@@ -506,6 +515,7 @@ void MainComponent::exportTo (File parent)
     if (lastReport->isEffect)
         dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (*lastReport));
     dir.getChildFile ("log.txt").replaceWithText (logView.getText());
+    savePdf (dir.getChildFile ("report.pdf"));
 
     {
         auto img = createComponentSnapshot (getLocalBounds(), true, 1.0f);
@@ -538,6 +548,67 @@ void MainComponent::exportTo (File parent)
         dir.revealToUser();
 }
 
+void MainComponent::savePdfAs()
+{
+    if (lastReport == nullptr) return;
+
+    const auto name = File::createLegalFileName (lastReport->plugin.name + " " + lastReport->started.formatted ("%Y-%m-%d %H%M")) + ".pdf";
+    chooser = std::make_unique<FileChooser> ("Save the report as a PDF",
+                                             File::getSpecialLocation (File::userDocumentsDirectory).getChildFile (name), "*.pdf");
+    chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const FileChooser& fc)
+    {
+        auto file = fc.getResult();
+        if (file == File() || lastReport == nullptr) return;
+        if (! file.hasFileExtension ("pdf")) file = file.withFileExtension ("pdf");
+        if (savePdf (file))
+        {
+            statusLabel.setText ("PDF saved to " + file.getFullPathName(), dontSendNotification);
+            file.revealToUser();
+        }
+        else
+            statusLabel.setText ("Couldn't save " + file.getFullPathName(), dontSendNotification);
+    });
+}
+
+bool MainComponent::savePdf (const File& file)
+{
+    if (lastReport == nullptr) return false;
+    const auto& r = *lastReport;
+
+    // Each tab drawn at a fixed size, so the PDF looks the same whatever
+    // the window's size, at 2x for sharpness. Tab indices as in the
+    // constructor: 0 summary, 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response.
+    struct Tab { int index; String title; const Verdict verdict; String summary; bool ran; };
+    const Tab list[] {
+        { 0, "Summary",            r.overall(),         {},                   r.error.isEmpty() },
+        { 1, "Aliasing",           r.aliasing.verdict,  r.aliasing.summary,   r.aliasing.verdict != Verdict::notRun },
+        { 2, "Denormals",          r.denormals.verdict, r.denormals.summary,  r.denormals.verdict != Verdict::notRun },
+        { 3, "NaN / Inf",          r.nan.verdict,       r.nan.summary,        r.nan.verdict != Verdict::notRun },
+        { 4, "Frequency response", r.response.verdict,  r.response.summary,   r.isEffect && r.response.verdict != Verdict::notRun },
+    };
+
+    const Rectangle<int> size (0, 0, 1500, 920);
+    std::vector<ReportPdf::Page> pages;
+    const int current = tabs.getCurrentTabIndex();
+    for (auto& t : list)
+    {
+        if (! t.ran) continue;
+        tabs.setCurrentTabIndex (t.index);
+        if (auto* c = tabs.getCurrentContentComponent())
+        {
+            // the summary's cards are short: no need for a page of empty space under them
+            const auto area = t.index == 0 ? size.withHeight (560) : size;
+            c->setBounds (area);
+            pages.push_back ({ t.title, t.verdict, t.summary, c->createComponentSnapshot (area, true, 2.0f) });
+        }
+    }
+    tabs.setCurrentTabIndex (current);
+    tabs.resized();   // the tab shown goes back to the window's size
+
+    return ReportPdf::write (r, pages, file);
+}
+
 void MainComponent::runFromCommandLine (const StringArray& args)
 {
     if (args.isEmpty() || args[0].startsWith ("-"))
@@ -545,6 +616,7 @@ void MainComponent::runFromCommandLine (const StringArray& args)
 
     const int e = args.indexOf ("--export");
     if (e >= 0) exportAfterRun = File::getCurrentWorkingDirectory().getChildFile (args[e + 1]);
+    if (const int p = args.indexOf ("--pdf"); p >= 0) pdfAfterRun = File::getCurrentWorkingDirectory().getChildFile (args[p + 1]);
     quitAfterRun = args.contains ("--quit");
 
     // a .vst3 or .component path, or an Audio Unit identifier as it is
@@ -607,9 +679,12 @@ void MainComponent::resized()
     left.removeFromBottom (8);
 
     auto row2 = left.removeFromBottom (30);
-    stopButton.setBounds (row2.removeFromLeft (80));
+    stopButton.setBounds (row2.removeFromLeft (70));
     row2.removeFromLeft (6);
-    exportButton.setBounds (row2);
+    const int half = (row2.getWidth() - 6) / 2;
+    exportButton.setBounds (row2.removeFromLeft (half));
+    row2.removeFromLeft (6);
+    pdfButton.setBounds (row2);
     left.removeFromBottom (6);
     auto row1 = left.removeFromBottom (36);
     editButton.setBounds (row1.removeFromLeft (110));
