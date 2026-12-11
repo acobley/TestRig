@@ -315,9 +315,11 @@ void MainComponent::openEditor()
         return;
     }
 
-    editorWindow = std::make_unique<EditorWindow> (*instance, [this]
+    // The SafePointer is made out here, not in the inner lambda: MSVC reads
+    // `this` in a nested lambda's init-capture as the enclosing lambda
+    editorWindow = std::make_unique<EditorWindow> (*instance, [sp = SafePointer<MainComponent> (this)]
     {
-        MessageManager::callAsync ([sp = SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->editorWindow.reset(); });
+        MessageManager::callAsync ([sp] { if (sp != nullptr) sp->editorWindow.reset(); });
     });
 }
 
