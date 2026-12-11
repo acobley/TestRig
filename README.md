@@ -58,15 +58,24 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
    a note (not a fail) naming it, since a DAW reopening a project would lose
    that setting. A setting that is neither a parameter nor in the saved state
    can't be kept by TestRig or any host.
+
+   The **Settings** tab lists the plug-in's settings as the tests ran them:
+   every parameter, with its value and default, changed ones in bold with a
+   bar (**Changed only** and a search box narrow the list). Parameters a
+   host can't automate (a patch, say) are included and marked; JUCE's
+   "MIDI CC" stand-in parameters are left out. The Summary shows the changed
+   ones in a line that opens the tab; the text report, `summary.txt` and the
+   PDF (a "Plug-in settings" page after the first) list them too, and
+   `settings.csv` has every parameter.
 3. Choose the settings and press **Run Tests**. A full run of a light synth
    takes 10-60 s.
 4. **Save PDF...** saves the report as one PDF (A4 landscape): the verdict
    and the text summary first, then a page per results tab that ran
    (Summary, Aliasing at the worst note, Denormals, NaN / Inf, and Response
-   for an effect), each with its verdict. The tabs are drawn at a fixed size,
+   for an effect), after the plug-in's settings, each with its verdict. The tabs are drawn at a fixed size,
    so the PDF looks the same whatever the window's size.
    **Export...** writes PNGs of every tab, `summary.txt`, `aliasing.csv`,
-   `nan-cases.csv` (and `response.csv` for an effect), the log and the same
+   `nan-cases.csv`, `settings.csv` (and `response.csv` for an effect), the log and the same
    PDF as `report.pdf` into a new folder.
 
 ### Reading the graphs

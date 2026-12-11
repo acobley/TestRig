@@ -78,6 +78,7 @@ private:
     bool setUpBuses (juce::String& error);
     void prepare (double sampleRate, int maxBlock);
     void captureState (TestReport&);
+    void recordSettings (PluginSettings&);
     void restoreState();
     void flushParameters();
     void logParameters();

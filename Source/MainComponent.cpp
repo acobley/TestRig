@@ -191,11 +191,12 @@ MainComponent::MainComponent()
     tabs.addTab ("Denormals", Theme::page, &denormalView, false);
     tabs.addTab ("NaN / Inf", Theme::page, &nanView, false);
     tabs.addTab ("Response", Theme::page, &responseView, false);
+    tabs.addTab ("Settings", Theme::page, &settingsView, false);
     tabs.addTab ("Log", Theme::page, &logView, false);
     addAndMakeVisible (tabs);
 
     summaryView.onOpenTab = [this] (int t) { tabs.setCurrentTabIndex (t); };
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &settingsView })
         v->setReport (nullptr);
 
     // scan when there's nothing known yet, and once after Audio Units were
@@ -457,7 +458,7 @@ void MainComponent::finishRun()
     run.reset();
     progress = 1.0;
 
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &settingsView })
         v->setReport (lastReport);
 
     const auto v = lastReport->overall();
@@ -512,6 +513,7 @@ void MainComponent::exportTo (File parent)
     dir.getChildFile ("summary.txt").replaceWithText (ReportText::make (*lastReport));
     dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (*lastReport));
     dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (*lastReport));
+    dir.getChildFile ("settings.csv").replaceWithText (ReportText::settingsCsv (*lastReport));
     if (lastReport->isEffect)
         dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (*lastReport));
     dir.getChildFile ("log.txt").replaceWithText (logView.getText());
@@ -524,9 +526,10 @@ void MainComponent::exportTo (File parent)
     }
 
     const int current = tabs.getCurrentTabIndex();
-    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png", "5-response.png" };
-    for (int i = 0; i < (lastReport->isEffect ? 5 : 4); ++i)
+    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png", "5-response.png", "6-settings.png" };
+    for (int i = 0; i < 6; ++i)
     {
+        if (i == 4 && ! lastReport->isEffect) continue;
         tabs.setCurrentTabIndex (i);
         if (auto* c = tabs.getCurrentContentComponent())
         {

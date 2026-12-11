@@ -16,4 +16,10 @@ namespace ReportText
 
     /** Effects: one CSV row per sample rate and frequency, gain and phase per channel. */
     juce::String responseCsv (const TestReport&);
+
+    /** The plug-in's settings as tested: the changed parameters, then a count of the rest. */
+    juce::String settingsText (const PluginSettings&);
+
+    /** One CSV row per parameter as tested. */
+    juce::String settingsCsv (const TestReport&);
 }

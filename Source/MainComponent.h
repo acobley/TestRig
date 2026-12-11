@@ -56,6 +56,7 @@ private:
     DenormalView denormalView;
     NaNView nanView;
     ResponseView responseView;
+    SettingsView settingsView;
     juce::TextEditor logView;
 
     std::unique_ptr<RunThread> run;

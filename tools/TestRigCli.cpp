@@ -166,6 +166,7 @@ int main (int argc, char* argv[])
         dir.createDirectory();
         dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (report));
         dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (report));
+        dir.getChildFile ("settings.csv").replaceWithText (ReportText::settingsCsv (report));
         if (report.isEffect)
             dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (report));
         std::cerr << "CSV written to " << dir.getFullPathName() << "\n";

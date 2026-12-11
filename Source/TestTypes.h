@@ -163,6 +163,48 @@ struct ResponseResult
 };
 
 //==============================================================================
+//==============================================================================
+/** One parameter as the tests ran it. */
+struct ParamSetting
+{
+    int index = 0;                          // in the plug-in's parameter list
+    juce::String name, valueText, defaultText;
+    float value = 0, defaultValue = 0;      // normalised 0-1
+    bool changed = false;                   // differs from its default
+    bool isBypass = false;
+    bool automatable = true;                // false: a host can't automate it (it's still a setting)
+};
+
+/** The plug-in's settings as tested: every parameter, taken once the
+    user's edits had reached it. */
+struct PluginSettings
+{
+    juce::String program;                   // the current program's name, if it has programs
+    size_t stateBytes = 0;                  // its saved state (chunk)
+    int totalParameters = 0;                // including the MIDI CC stand-ins not listed
+    std::vector<ParamSetting> params;
+
+    int numChanged() const
+    {
+        int n = 0;
+        for (auto& p : params) if (p.changed) ++n;
+        return n;
+    }
+
+    /** "Quality = High, Cutoff = 1.2 kHz, ..." for the changed ones, up to maxShown */
+    juce::String changedList (int maxShown) const
+    {
+        juce::StringArray out;
+        int n = 0;
+        for (auto& p : params)
+            if (p.changed && n++ < maxShown) out.add (p.name + " = " + p.valueText);
+        auto s = out.joinIntoString (", ");
+        if (n > maxShown) s << ", and " << (n - maxShown) << " more";
+        return s;
+    }
+};
+
+//==============================================================================
 struct TestReport
 {
     juce::PluginDescription plugin;
@@ -183,6 +225,9 @@ struct TestReport
     // back directly, so the tests still ran with the user's settings; this is
     // a note about the plug-in, not a test result, and doesn't affect overall().
     juce::StringArray stateNotRestored;
+
+    // The plug-in's settings as the tests ran them
+    PluginSettings pluginSettings;
 
     juce::String stateNote() const
     {

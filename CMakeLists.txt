@@ -110,6 +110,7 @@ target_sources(TestRig PRIVATE
     Source/DenormalView.cpp
     Source/NaNView.cpp
     Source/ResponseView.cpp
+    Source/SettingsView.cpp
     Source/PdfWriter.cpp
     Source/ReportPdf.cpp)
 

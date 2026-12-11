@@ -191,6 +191,55 @@ void TestRunner::captureState (TestReport& report)
         log ("Note: " + report.stateNote());
 
     restoreState();
+    recordSettings (report.pluginSettings);
+}
+
+/** The settings every test runs with (restoreState() puts them back before
+    each one), for the report. Every parameter is listed, automatable or not
+    (a plug-in may keep real settings, such as a patch, out of automation),
+    except the "MIDI CC c|n" stand-ins JUCE-built VST3s add. */
+void TestRunner::recordSettings (PluginSettings& out)
+{
+    const auto withLabel = [] (AudioProcessorParameter& p, const String& text)
+    {
+        // the unit, for a number: "440.0 Hz", but "Off", not "Off ms"
+        const auto label = p.getLabel().trim();
+        auto t = text.trim();
+        if (label.isNotEmpty() && t.containsAnyOf ("0123456789") && ! t.endsWithIgnoreCase (label)) t << " " << label;
+        return t;
+    };
+    const auto isMidiStandIn = [] (const String& name)
+    {
+        return name.startsWith ("MIDI CC ") && name.containsChar ('|')
+            && name.substring (8).removeCharacters ("|").containsOnly ("0123456789");
+    };
+
+    auto& params = plugin.getParameters();
+    auto* bypass = plugin.getBypassParameter();
+    out = {};
+    out.totalParameters = params.size();
+    out.stateBytes = originalState.getSize();
+    if (plugin.getNumPrograms() > 1)
+        out.program = plugin.getProgramName (plugin.getCurrentProgram()).trim();
+
+    for (int i = 0; i < params.size(); ++i)
+    {
+        auto* p = params[i];
+        const bool isBypass = p == bypass;
+        if (isMidiStandIn (p->getName (256))) continue;
+
+        ParamSetting s;
+        s.index = i;
+        s.name = p->getName (256).trim();
+        s.value = p->getValue();
+        s.defaultValue = p->getDefaultValue();
+        s.valueText = withLabel (*p, p->getCurrentValueAsText());
+        s.defaultText = withLabel (*p, p->getText (s.defaultValue, 256));
+        s.changed = std::abs (s.value - s.defaultValue) > paramTolerance;
+        s.isBypass = isBypass;
+        s.automatable = p->isAutomatable();
+        out.params.push_back (std::move (s));
+    }
 }
 
 /** The chunk first, as a DAW reopening a project would, then any parameter

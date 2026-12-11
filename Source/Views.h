@@ -25,11 +25,12 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
 
-    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response
+    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 settings
 
 private:
     std::shared_ptr<const TestReport> report;
     juce::Rectangle<float> cards[4];
+    juce::Rectangle<float> settingsLine;
     int numCards = 3;
     int hover = -1;
 };
@@ -143,4 +144,28 @@ private:
     double topHz() const;
     Theme::PlotArea magPlot() const;
     Theme::PlotArea phasePlot() const;
+};
+
+//==============================================================================
+/** The plug-in's settings as the tests ran them: every automatable parameter,
+    the changed ones marked (bold and an accent bar), filterable. */
+class SettingsView final : public ReportView,
+                           private juce::ListBoxModel
+{
+public:
+    SettingsView();
+    void setReport (std::shared_ptr<const TestReport>) override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    std::shared_ptr<const TestReport> report;
+    std::vector<const ParamSetting*> shown;
+    juce::ToggleButton changedOnly { "Changed only" };
+    juce::TextEditor search;
+    juce::ListBox list { {}, this };
+
+    void refilter();
+    int getNumRows() override { return (int) shown.size(); }
+    void paintListBoxItem (int row, juce::Graphics&, int width, int height, bool selected) override;
 };

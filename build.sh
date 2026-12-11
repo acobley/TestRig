@@ -110,6 +110,7 @@ if [ "$TEST" = 1 ]; then
 	echo "$out" | grep -F "didn't bring back: Not saved (High -> Low)"
 	echo "$out" | grep -E "^After the run: Denormal trap = Off"
 	echo "$out" | grep -E "^After the run: Not saved = High"
+	echo "$out" | grep -E "^    Not saved = High  \(default Low\)"
 
 	echo
 	echo "== FaultyFX: every test should FAIL =="

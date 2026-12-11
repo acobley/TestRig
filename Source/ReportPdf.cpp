@@ -55,6 +55,101 @@ namespace
     }
 }
 
+namespace
+{
+    /** Shortened with "..." to fit `width` points. */
+    String fit (String t, PFont f, float size, float width)
+    {
+        t = PdfWriter::toLatin1 (t);
+        if (PdfWriter::textWidth (t, f, size) <= width) return t;
+        while (t.length() > 1 && PdfWriter::textWidth (t + "...", f, size) > width)
+            t = t.dropLastCharacters (1);
+        return t.trimEnd() + "...";
+    }
+
+    /** The settings pages: changed parameters first, then all of them, in two
+        columns, continuing onto as many pages as it takes. */
+    struct SettingsPages
+    {
+        struct Item { String heading; const ParamSetting* p = nullptr; };
+        std::vector<Item> items;
+        static constexpr float rowH = 11.5f, size = 8.5f, top = margin + 46.0f;
+        int rowsPerColumn = 1;
+
+        SettingsPages (const PluginSettings& ps, float pageHeight)
+        {
+            rowsPerColumn = jmax (1, (int) ((pageHeight - 48.0f - top) / rowH));
+            if (ps.params.empty()) return;
+            const int changed = ps.numChanged();
+            if (changed > 0)
+            {
+                items.push_back ({ "Changed from default (" + String (changed) + ")" });
+                for (auto& p : ps.params) if (p.changed) items.push_back ({ {}, &p });
+                items.push_back ({});   // a gap
+            }
+            items.push_back ({ "All parameters (" + String ((int) ps.params.size()) + ")" });
+            for (auto& p : ps.params) items.push_back ({ {}, &p });
+        }
+
+        int pages() const { return items.empty() ? 0 : ((int) items.size() + 2 * rowsPerColumn - 1) / (2 * rowsPerColumn); }
+
+        void draw (PdfWriter& pdf, const TestReport& r, int& page, int totalPages) const
+        {
+            const auto& ps = r.pluginSettings;
+            const float W = pdf.getPageWidth(), colGap = 24.0f;
+            const float colW = (W - 2 * margin - colGap) / 2;
+            const float nameW = colW * 0.45f, valueW = colW * 0.29f, defW = colW - nameW - valueW - 8.0f;
+
+            String sub = String ((int) ps.params.size()) + " parameters, " + String (ps.numChanged()) + " changed from default";
+            if (ps.program.isNotEmpty()) sub = "Program \"" + ps.program + "\"  -  " + sub;
+            if (ps.totalParameters > (int) ps.params.size()) sub << "  -  " << (ps.totalParameters - (int) ps.params.size()) << " MIDI controller stand-ins not listed";
+            sub << ". Every test started from these.";
+            bool anyNotAutomatable = false;
+            for (auto& p : ps.params) anyNotAutomatable |= ! p.automatable;
+            if (anyNotAutomatable) sub << "  * not automatable";
+
+            size_t i = 0;
+            for (int pg = 0; pg < pages(); ++pg)
+            {
+                pdf.newPage();
+                ++page;
+                pdf.text (margin, margin + 6.0f, PFont::helveticaBold, 18.0f, pg == 0 ? "Plug-in settings" : "Plug-in settings (continued)", ink);
+                pdf.text (margin, margin + 24.0f, PFont::helvetica, 10.0f, fit (sub, PFont::helvetica, 10.0f, W - 2 * margin), dim);
+
+                for (int col = 0; col < 2; ++col)
+                {
+                    const float x = margin + (float) col * (colW + colGap);
+                    // column headings
+                    pdf.text (x + 6.0f, top - 6.0f, PFont::helveticaBold, 7.5f, "PARAMETER", dim);
+                    pdf.text (x + 6.0f + nameW, top - 6.0f, PFont::helveticaBold, 7.5f, "VALUE", dim);
+                    pdf.text (x + 6.0f + nameW + valueW, top - 6.0f, PFont::helveticaBold, 7.5f, "DEFAULT", dim);
+                    pdf.line (x, top - 3.0f, x + colW, top - 3.0f, 0.5f, rule);
+
+                    for (int row = 0; row < rowsPerColumn && i < items.size(); ++row, ++i)
+                    {
+                        const float y = top + (float) (row + 1) * rowH - 2.5f;
+                        auto& it = items[i];
+                        if (it.p == nullptr)
+                        {
+                            if (it.heading.isNotEmpty())
+                                pdf.text (x, y, PFont::helveticaBold, 9.0f, it.heading, ink);
+                            continue;
+                        }
+                        const auto& p = *it.p;
+                        const auto f = p.changed ? PFont::helveticaBold : PFont::helvetica;
+                        if (p.changed)   // weight and a bar, not colour alone
+                            pdf.fillRect ({ x, y - 7.5f, 2.5f, 9.0f }, Colour (0xff338ced));
+                        pdf.text (x + 6.0f, y, f, size, fit (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? " (bypass)" : "") + (p.automatable ? "" : " *"), f, size, nameW - 6.0f), ink);
+                        pdf.text (x + 6.0f + nameW, y, f, size, fit (p.valueText, f, size, valueW - 6.0f), ink);
+                        pdf.text (x + 6.0f + nameW + valueW, y, PFont::helvetica, size, fit (p.defaultText, PFont::helvetica, size, defW), dim);
+                    }
+                }
+                footer (pdf, r, page, totalPages);
+            }
+        }
+    };
+}
+
 namespace ReportPdf
 {
     bool write (const TestReport& r, const std::vector<Page>& tabs, const File& file)
@@ -69,7 +164,8 @@ namespace ReportPdf
         const float firstTop = 150.0f, laterTop = margin + 10.0f, bottom = H - 48.0f;
         const int firstLines = (int) ((bottom - firstTop) / leading), laterLines = (int) ((bottom - laterTop) / leading);
         const int textPages = lines.size() <= firstLines ? 1 : 1 + (lines.size() - firstLines + laterLines - 1) / laterLines;
-        const int pages = textPages + (int) tabs.size();
+        const SettingsPages settingsPages (r.pluginSettings, H);
+        const int pages = textPages + settingsPages.pages() + (int) tabs.size();
 
         // ---- title page(s)
         pdf.newPage();
@@ -98,6 +194,10 @@ namespace ReportPdf
             ++row;
         }
         footer (pdf, r, page, pages);
+
+        // ---- the plug-in's settings as tested
+        if (r.error.isEmpty())
+            settingsPages.draw (pdf, r, page, pages);
 
         // ---- one page per tab
         for (auto& t : tabs)

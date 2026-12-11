@@ -6,6 +6,32 @@ using namespace juce;
 namespace ReportText
 {
 
+String settingsText (const PluginSettings& ps)
+{
+    const int changed = ps.numChanged(), shown = (int) ps.params.size();
+    String s;
+    s << "Settings  " << (ps.program.isNotEmpty() ? "program \"" + ps.program + "\", " : String())
+      << changed << " of " << shown << " parameters changed from default"
+      << (ps.totalParameters > shown ? " (" + String (ps.totalParameters - shown) + " MIDI controller stand-ins not listed)" : String())
+      << "\n";
+    for (auto& p : ps.params)
+        if (p.changed)
+            s << "    " << p.name << " = " << p.valueText << "  (default " << p.defaultText << ")" << (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  [bypass]" : "") << (p.automatable ? "" : "  [not automatable]") << "\n";
+    if (shown - changed > 0)
+        s << "    " << (shown - changed) << (changed > 0 ? " other" : "") << " parameter" << (shown - changed == 1 ? "" : "s") << " at default\n";
+    return s;
+}
+
+String settingsCsv (const TestReport& r)
+{
+    const auto q = [] (const String& t) { return "\"" + t.replace ("\"", "\"\"") + "\""; };
+    String s ("index,name,value_text,normalised,default_normalised,changed,automatable\n");
+    for (auto& p : r.pluginSettings.params)
+        s << p.index << "," << q (p.name) << "," << q (p.valueText) << "," << String (p.value, 6) << ","
+          << String (p.defaultValue, 6) << "," << (p.changed ? 1 : 0) << "," << (p.automatable ? 1 : 0) << "\n";
+    return s;
+}
+
 String make (const TestReport& r)
 {
     String s;
@@ -29,6 +55,8 @@ String make (const TestReport& r)
 
     if (r.stateNotRestored.size() > 0)
         s << "NOTE (saved state): " << r.stateNote() << "\n\n";
+
+    s << settingsText (r.pluginSettings) << "\n";
 
     s << "Aliasing  [" << verdictName (r.aliasing.verdict) << "]  " << r.aliasing.summary << "\n";
     for (auto& rate : r.aliasing.rates)

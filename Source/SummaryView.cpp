@@ -52,6 +52,24 @@ void SummaryView::paint (Graphics& g)
     g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
     g.drawText (report->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
 
+    settingsLine = {};
+    if (report->error.isEmpty() && ! report->pluginSettings.params.empty())
+    {
+        // the settings the tests ran with; opens the Settings tab
+        const auto& ps = report->pluginSettings;
+        const int changed = ps.numChanged();
+        String line = "Settings: " + (changed == 0 ? String ("all ") + String ((int) ps.params.size()) + " parameters at default"
+                                                   : String (changed) + " changed from default (" + ps.changedList (4) + ")");
+        if (ps.program.isNotEmpty()) line << "  -  program \"" << ps.program << "\"";
+        line << "   >";
+        auto row = r.removeFromTop (24).withTrimmedTop (4);
+        g.setFont (Theme::font (13.5f, changed > 0));
+        g.setColour (hover == 99 ? Theme::ink : Theme::series[0]);
+        const float textW = jmin (row.getWidth(), GlyphArrangement::getStringWidth (g.getCurrentFont(), line) + 4.0f);
+        settingsLine = row.withWidth (textW);
+        g.drawText (line, row, Justification::centredLeft, true);
+    }
+
     r.removeFromTop (14);
     auto overallRow = r.removeFromTop (40);
     g.setColour (Theme::ink);
@@ -173,6 +191,7 @@ void SummaryView::mouseMove (const MouseEvent& e)
 {
     int h = -1;
     for (int i = 0; i < numCards; ++i) if (cards[i].contains (e.position)) h = i;
+    if (settingsLine.contains (e.position)) h = 99;
     if (h != hover) { hover = h; repaint(); }
     setMouseCursor (hover >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
 }
@@ -182,4 +201,6 @@ void SummaryView::mouseUp (const MouseEvent& e)
     for (int i = 0; i < numCards; ++i)
         if (cards[i].contains (e.position) && onOpenTab)
             onOpenTab (i + 1);
+    if (settingsLine.contains (e.position) && onOpenTab)
+        onOpenTab (5);
 }
