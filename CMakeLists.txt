@@ -88,7 +88,8 @@ set(ENGINE_SOURCES
     Source/TestRunner.cpp
     Source/HarmonicAnalysis.cpp
     Source/FreqResponse.cpp
-    Source/ReportText.cpp)
+    Source/ReportText.cpp
+    Source/PluginScan.cpp)
 
 # Audio Units are macOS-only: Windows hosts VST3 only
 if(APPLE)
@@ -252,6 +253,17 @@ if(TESTRIG_FIXTURE)
         "--only@@aliasing,denormals@@--step@@6@@--tail@@8@@--set@@Drive=0@@--set@@Denormal trap=0" "^OVERALL: PASS")
     testrig_cli_test(faultyfx-latency-lie-warns FaultyFX 0
         "--only@@response@@--set@@Drive=0@@--set@@Denormal trap=0" "^Response  \\[WARN\\]")
+    # --list finds both fixtures in their build folders (any order, any platform)
+    add_test(NAME list-finds-fixtures
+             COMMAND "${CMAKE_COMMAND}"
+                     "-DCLI=$<TARGET_FILE:TestRigCli>"
+                     "-DPLUGIN=--list"
+                     "-DARGS=--path@@$<TARGET_FILE_DIR:FaultySynth>/VST3@@--path@@$<TARGET_FILE_DIR:FaultyFX>/VST3"
+                     "-DEXPECT_EXIT=0"
+                     "-DEXPECT=^VST3 instrument  FaultySynth @@^VST3 effect      FaultyFX @@^2 plug-ins: 1 instrument, 1 effect"
+                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/run-cli-test.cmake")
+    set_tests_properties(list-finds-fixtures PROPERTIES TIMEOUT 300)
+
     testrig_cli_test(faultyfx-lowpass-passes FaultyFX 0
         "--only@@response@@--set@@Drive=0@@--set@@Denormal trap=0@@--set@@Latency lie=0@@--set@@Tone=0.5" "^Response  \\[PASS\\]")
 endif()

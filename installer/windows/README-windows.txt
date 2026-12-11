@@ -27,7 +27,23 @@ Scan finds them in the standard folders:
     C:\Program Files\Common Files\VST3
     %LOCALAPPDATA%\Programs\Common\VST3
 
-Add... loads a .vst3 from anywhere else, such as a plug-in's build folder.
+Folders... adds more folders to scan (and suggests Cubase's and
+Cakewalk's own plug-in folders when they're installed): Cubase keeps its
+bundled plug-ins in C:\Program Files\Steinberg\Cubase <n>\VST3, not in
+Common Files. Add... loads a .vst3 from anywhere else, such as a plug-in's
+build folder.
+
+The line under the list says how many instruments and effects were found
+and whether any failed to scan; hover over it for the folders searched and
+the failures. Effects are on the Effects tab, instruments on Instruments.
+
+VST3 ONLY: VST2 plug-ins (.dll) are not listed. Reaper's ReaPlugs and many
+of Cakewalk's own plug-ins are VST2 (or DirectX), so they won't appear.
+
+To see what TestRig finds without the GUI:
+
+    TestRigCli.exe --list
+    TestRigCli.exe --list --path "C:\Program Files\Steinberg\Cubase 13\VST3"
 
 Command line
 ------------

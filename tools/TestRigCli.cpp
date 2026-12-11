@@ -21,6 +21,7 @@
 
 #include "../Source/TestRunner.h"
 #include "../Source/ReportText.h"
+#include "../Source/PluginScan.h"
 #include <iostream>
 
 using namespace juce;
@@ -34,6 +35,46 @@ namespace
     {
         return d.pluginFormatName == "AudioUnit" && d.fileOrIdentifier.contains ("/aumi,");
     }
+
+    /** --list [--path <folder>]...: scan and print every plug-in found. With no
+        --path, the standard VST3 folders and (macOS) every Audio Unit; with
+        --path, only VST3s in those folders. Always exits 0. */
+    int listPlugins (const StringArray& args)
+    {
+        StringArray paths;
+        for (int i = 0; i < args.size() - 1; ++i)
+            if (args[i] == "--path")
+                paths.add (File::getCurrentWorkingDirectory().getChildFile (args[i + 1]).getFullPathName());
+        const bool defaults = paths.isEmpty();
+
+        AudioPluginFormatManager formats;
+        formats.addDefaultFormats();
+        KnownPluginList known;
+        const auto result = PluginScan::scan (formats, known, paths, defaults, File());
+
+        auto types = known.getTypes();
+        std::sort (types.begin(), types.end(), [] (auto& a, auto& b)
+        {
+            const int c = a.name.compareIgnoreCase (b.name);
+            return c != 0 ? c < 0 : a.pluginFormatName.compare (b.pluginFormatName) > 0;
+        });
+
+        int shown = 0;
+        for (auto& d : types)
+        {
+            if (isMidiEffect (d)) continue;
+            const auto format = d.pluginFormatName == "AudioUnit" ? String ("AU") : d.pluginFormatName;
+            std::cout << format.paddedRight (' ', 5) << (d.isInstrument ? "instrument  " : "effect      ")
+                      << d.name << "  (" << (d.manufacturerName.isEmpty() ? String ("unknown maker") : d.manufacturerName) << ")  "
+                      << d.fileOrIdentifier << "\n";
+            ++shown;
+        }
+
+        std::cout << "\n" << shown << " plug-ins: " << PluginScan::countText (known)
+                  << (defaults ? "" : " (only the --path folders, VST3 only)") << "\n"
+                  << PluginScan::detailText (result) << "\n";
+        return 0;
+    }
 }
 
 int main (int argc, char* argv[])
@@ -43,10 +84,14 @@ int main (int argc, char* argv[])
     StringArray args;
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
 
+    if (args.contains ("--list"))
+        return listPlugins (args);
+
     if (args.isEmpty() || args[0].startsWith ("-"))
     {
         std::cerr << "usage: TestRigCli <plugin.vst3|.component|AU id> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
-                     "                   [--tail 20] [--only aliasing,denormals,nan,response] [--sweep 3] [--params 256] [--level -6] [--set Name=0.5] [--csv folder] [--settle 2]\n";
+                     "                   [--tail 20] [--only aliasing,denormals,nan,response] [--sweep 3] [--params 256] [--level -6] [--set Name=0.5] [--csv folder] [--settle 2]\n"
+                     "       TestRigCli --list [--path <folder>]...   list the plug-ins found (with --path: VST3s in those folders only)\n";
         return 2;
     }
 

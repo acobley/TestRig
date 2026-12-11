@@ -36,6 +36,10 @@ macOS and Windows. On Windows, see [Windows](#windows).
    formats shows twice. **Add...** takes a `.vst3` or `.component` bundle
    from anywhere, such as a plug-in's own build folder, without installing
    it, and switches to its tab. AU MIDI effects aren't listed (no audio).
+   **Folders...** adds extra folders to scan for VST3s (saved; on Windows it
+   suggests Cubase's and Cakewalk's own folders). The line under the list
+   counts the instruments and effects and says if any failed to scan; hover
+   over it for the folders searched and the failures.
    A plug-in is loaded asynchronously, as a DAW does, then given a second on
    the message thread before Edit or Run is enabled: some (Korg's wavestate)
    finish setting up there, such as checking their licence, and play
@@ -122,6 +126,10 @@ build/TestRigCli_artefacts/Release/TestRigCli ~/Library/Audio/Plug-Ins/VST3/R2Sy
 ```
 
 The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
+`TestRigCli --list` scans and prints every plug-in it finds (format,
+instrument or effect, name, maker, file), the folders searched and anything
+that failed; `--list --path <folder>` (repeatable) scans only those folders,
+VST3s only.
 `--only aliasing,denormals,nan,response` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--set "Name=0.5"` sets a
 parameter (0-1) first, and the report ends with its value after the run. `--settle 1` is how long the message loop runs after the
 plug-in loads, before testing (see above). Both the CLI and the app take a

@@ -2,9 +2,12 @@
 
 using namespace juce;
 
-PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, File pedal)
-    : Thread ("Plug-in scan"), formats (f), known (k), deadMansPedal (std::move (pedal))
+PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, File pedal, PropertiesFile& s)
+    : Thread ("Plug-in scan"), formats (f), known (k), deadMansPedal (std::move (pedal)), settings (s)
 {
+    extraFolders = StringArray::fromLines (settings.getValue ("extraVst3Folders"));
+    extraFolders.removeEmptyStrings();
+
     kindTabs.addTab ("Instruments", Theme::surface, 0);
     kindTabs.addTab ("Effects", Theme::surface, 1);
     kindTabs.setCurrentTabIndex (0, false);
@@ -36,9 +39,21 @@ PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, Fil
     list.setColour (ListBox::backgroundColourId, Theme::surface);
     addAndMakeVisible (list);
 
-    scanButton.setTooltip ("Look for VST3 instruments and effects in the standard folders, and every Audio Unit on the system");
+    scanButton.setTooltip ("Look again for VST3 instruments and effects in the standard folders and your extra folders, "
+                           "and every Audio Unit on the system");
     scanButton.onClick = [this] { scan(); };
     addAndMakeVisible (scanButton);
+
+    foldersButton.setTooltip ("Extra folders to look for VST3s in, such as a DAW's own plug-in folder");
+    foldersButton.onClick = [this] { showFoldersMenu(); };
+    addAndMakeVisible (foldersButton);
+
+    statusLine.setColour (Label::textColourId, Theme::inkDim);
+    statusLine.setFont (Theme::font (11.5f));
+    statusLine.setJustificationType (Justification::topLeft);
+    statusLine.setMinimumHorizontalScale (0.8f);
+    statusLine.setBorderSize ({ 0, 2, 0, 2 });
+    addAndMakeVisible (statusLine);
 
     addButton.setTooltip ("Add one .vst3 or .component bundle from anywhere, such as a build folder");
     addButton.onClick = [this] { addFile(); };
@@ -51,6 +66,7 @@ PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, Fil
 
     known.addChangeListener (this);
     refresh();
+    updateStatus();
 }
 
 PluginPicker::~PluginPicker()
@@ -181,7 +197,9 @@ void PluginPicker::scan()
     scanning = true;
     threadProgress = 0;
     scanButton.setEnabled (false);
+    foldersButton.setEnabled (false);
     addButton.setEnabled (false);
+    statusLine.setText ("Scanning...", dontSendNotification);
     progressBar.setVisible (true);
     scanLabel.setVisible (true);
     startThread();
@@ -190,30 +208,21 @@ void PluginPicker::scan()
 
 void PluginPicker::run()
 {
-    // every format: VST3 in its standard folders; Audio Units, where the
-    // folders are ignored and every registered component is listed
-    const auto all = formats.getFormats();
-    const int numFormats = jmax (1, all.size());
-
-    for (int i = 0; i < all.size() && ! threadShouldExit(); ++i)
+    // every format: VST3 in its standard folders and the extra ones; Audio
+    // Units, where the folders are ignored and every registered component is listed
+    auto result = PluginScan::scan (formats, known, extraFolders, true, deadMansPedal,
+                                    [this] { return threadShouldExit(); },
+                                    [this] (const String& format, const String& file, double fraction)
+                                    {
+                                        const ScopedLock sl (nameLock);
+                                        scanningFormat = format;
+                                        scanningName = file;
+                                        threadProgress = fraction;
+                                    });
     {
-        auto* f = all[i];
-        PluginDirectoryScanner scanner (known, *f, f->getDefaultLocationsToSearch(), true, deadMansPedal, true);
-        String name;
-        for (;;)
-        {
-            if (threadShouldExit()) break;
-            {
-                const ScopedLock sl (nameLock);
-                scanningFormat = f->getName() == "AudioUnit" ? "AU" : f->getName();
-                scanningName = scanner.getNextPluginFileThatWillBeScanned();
-            }
-            const bool more = scanner.scanNextFile (true, name);
-            threadProgress = ((double) i + jlimit (0.0f, 1.0f, scanner.getProgress())) / numFormats;
-            if (! more) break;
-        }
+        const ScopedLock sl (nameLock);
+        lastScan = std::move (result);
     }
-
     scanning = false;
 }
 
@@ -236,9 +245,125 @@ void PluginPicker::timerCallback()
     progressBar.setVisible (false);
     scanLabel.setVisible (false);
     scanButton.setEnabled (true);
+    foldersButton.setEnabled (true);
     addButton.setEnabled (true);
     refresh();
+    updateStatus();
     if (onListChanged) onListChanged();
+}
+
+void PluginPicker::updateStatus()
+{
+    std::optional<PluginScan::Result> scanResult;
+    {
+        const ScopedLock sl (nameLock);
+        scanResult = lastScan;
+    }
+
+    String line = PluginScan::countText (known);
+    String tip;
+    if (scanResult.has_value())
+    {
+        const auto& r = *scanResult;
+        line << ". Scanned " << r.folders.size() << (r.folders.size() == 1 ? " VST3 folder" : " VST3 folders")
+            #if JUCE_MAC
+             << " and the Audio Units"
+            #endif
+             << (r.failed.isEmpty() ? String (", nothing failed")
+                                    : ", " + String (r.failed.size()) + " couldn't be scanned")
+             << (r.skipped.isEmpty() ? String() : ", " + String (r.skipped.size()) + " skipped")
+             << ". Hover for details.";
+        tip = PluginScan::detailText (r);
+    }
+    else
+    {
+        line << " known. Scan looks again; hover for the folders.";
+        PluginScan::Result folders;
+        if (auto* vst3 = [this]() -> AudioPluginFormat* { for (auto* f : formats.getFormats()) if (f->getName() == "VST3") return f; return nullptr; }())
+        {
+            const auto path = PluginScan::vst3Folders (*vst3, extraFolders);
+            for (int i = 0; i < path.getNumPaths(); ++i)
+                folders.folders.add (path.getRawString (i));
+        }
+        folders.skipped = known.getBlacklistedFiles();
+        tip = PluginScan::detailText (folders).upToFirstOccurrenceOf ("Nothing failed", false, false).trimEnd();
+        if (! folders.skipped.isEmpty())
+            tip << "\n" << PluginScan::detailText (folders).fromFirstOccurrenceOf ("Skipped", true, false);
+    }
+    statusLine.setText (line, dontSendNotification);
+    statusLine.setTooltip (tip);
+}
+
+void PluginPicker::setExtraFolders (const StringArray& folders)
+{
+    extraFolders = folders;
+    extraFolders.removeEmptyStrings();
+    extraFolders.removeDuplicates (true);
+    settings.setValue ("extraVst3Folders", extraFolders.joinIntoString ("\n"));
+    settings.saveIfNeeded();
+    updateStatus();
+}
+
+void PluginPicker::showFoldersMenu()
+{
+    PopupMenu m;
+    m.addSectionHeader ("Extra VST3 folders (click one to remove it)");
+    if (extraFolders.isEmpty())
+        m.addItem ("None yet", false, false, [] {});
+    for (auto& f : extraFolders)
+        m.addItem (f, true, true, [this, f]
+        {
+            auto copy = extraFolders;
+            copy.removeString (f);
+            setExtraFolders (copy);
+        });
+    m.addSeparator();
+    m.addItem ("Add a folder...", [this]
+    {
+        chooser = std::make_unique<FileChooser> ("Choose a folder of VST3 plug-ins", File());
+        chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories,
+                              [this] (const FileChooser& fc)
+        {
+            const auto dir = fc.getResult();
+            if (dir == File() || ! dir.isDirectory()) return;
+            auto copy = extraFolders;
+            copy.add (dir.getFullPathName());
+            setExtraFolders (copy);
+            scan();
+        });
+    });
+
+   #if JUCE_WINDOWS
+    // DAWs that keep VST3s of their own outside the standard folders
+    StringArray suggestions;
+    const auto programFiles = File::getSpecialLocation (File::globalApplicationsDirectory);
+    for (auto& daw : programFiles.getChildFile ("Steinberg").findChildFiles (File::findDirectories, false))
+        if (daw.getChildFile ("VST3").isDirectory())
+            suggestions.add (daw.getChildFile ("VST3").getFullPathName());
+    for (auto* sub : { "Cakewalk\\VST3", "Cakewalk\\Shared Plugins" })
+        if (programFiles.getChildFile (sub).isDirectory())
+            suggestions.add (programFiles.getChildFile (sub).getFullPathName());
+    bool header = false;
+    for (auto& s : suggestions)
+        if (! extraFolders.contains (s, true))
+        {
+            if (! header) { m.addSeparator(); m.addSectionHeader ("Found on this PC"); header = true; }
+            m.addItem ("Add " + s, [this, s]
+            {
+                auto copy = extraFolders;
+                copy.add (s);
+                setExtraFolders (copy);
+                scan();
+            });
+        }
+   #endif
+
+    m.addSeparator();
+    m.addItem ("Show the folders searched...", [this]
+    {
+        AlertWindow::showMessageBoxAsync (MessageBoxIconType::InfoIcon, "Plug-in folders", statusLine.getTooltip());
+    });
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (foldersButton));
 }
 
 void PluginPicker::addFile()
@@ -293,10 +418,15 @@ void PluginPicker::resized()
 {
     auto r = getLocalBounds();
     auto buttons = r.removeFromBottom (28);
-    scanButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2 - 3));
+    const int third = (buttons.getWidth() - 12) / 3;
+    scanButton.setBounds (buttons.removeFromLeft (third));
+    buttons.removeFromLeft (6);
+    foldersButton.setBounds (buttons.removeFromLeft (third));
     buttons.removeFromLeft (6);
     addButton.setBounds (buttons);
-    r.removeFromBottom (6);
+    r.removeFromBottom (4);
+    statusLine.setBounds (r.removeFromBottom (30));
+    r.removeFromBottom (2);
 
     kindTabs.setBounds (r.removeFromTop (30));
     r.removeFromTop (6);

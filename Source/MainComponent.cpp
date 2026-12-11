@@ -102,7 +102,7 @@ MainComponent::MainComponent()
         known.recreateFromXml (*xml);
 
     const auto pedal = properties.getUserSettings()->getFile().getSiblingFile ("RecentlyCrashedPluginsList");
-    picker = std::make_unique<PluginPicker> (formats, known, pedal);
+    picker = std::make_unique<PluginPicker> (formats, known, pedal, *properties.getUserSettings());
     picker->onChoose = [this] (const PluginDescription& d) { choose (d); };
     picker->onListChanged = [this] { saveKnownList(); };
     addAndMakeVisible (*picker);
