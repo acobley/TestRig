@@ -1,5 +1,8 @@
 #include "HarmonicAnalysis.h"
 #include <juce_dsp/juce_dsp.h>
+#include <complex>
+#include <map>
+#include <mutex>
 
 namespace HarmonicAnalysis
 {
@@ -7,6 +10,41 @@ namespace HarmonicAnalysis
 int fftOrderFor (double sampleRate)
 {
     return sampleRate > 50000.0 ? 15 : 14;
+}
+
+namespace
+{
+    /** In-place iterative radix-2 complex FFT, in double: the float FFT's own
+        rounding sits around -140 dB, above what's being measured. */
+    void fftDouble (std::vector<std::complex<double>>& a)
+    {
+        const size_t n = a.size();
+        for (size_t i = 1, j = 0; i < n; ++i)
+        {
+            size_t bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) std::swap (a[i], a[j]);
+        }
+        for (size_t len = 2; len <= n; len <<= 1)
+        {
+            const double ang = -juce::MathConstants<double>::twoPi / (double) len;
+            const std::complex<double> wl (std::cos (ang), std::sin (ang));
+            for (size_t i = 0; i < n; i += len)
+            {
+                std::complex<double> w (1.0, 0.0);
+                for (size_t k = 0; k < len / 2; ++k)
+                {
+                    // recomputed exactly every 64 steps so the twiddle doesn't drift
+                    if ((k & 63) == 0) w = std::polar (1.0, ang * (double) k);
+                    const auto u = a[i + k], v = a[i + k + len / 2] * w;
+                    a[i + k] = u + v;
+                    a[i + k + len / 2] = u - v;
+                    w *= wl;
+                }
+            }
+        }
+    }
 }
 
 Spectrum powerSpectrum (const std::vector<std::vector<float>>& channels, double sampleRate, int order)
@@ -19,35 +57,35 @@ Spectrum powerSpectrum (const std::vector<std::vector<float>>& channels, double 
     const int n = s.fftSize;
     const int hop = n / 2;
 
-    // 4-term Blackman-Harris
-    std::vector<float> window ((size_t) n);
+    // 7-term Blackman-Harris: side lobes below -180 dB, main lobe +-7 bins
+    static constexpr double a[] { 0.27105140069342, 0.43329793923448, 0.21812299949381, 0.06592544638803,
+                                  0.01081174209838, 0.00077658482522, 0.00001388721735 };
+    std::vector<double> window ((size_t) n);
     double windowPower = 0;
     for (int i = 0; i < n; ++i)
     {
         const double x = juce::MathConstants<double>::twoPi * i / n;
-        window[(size_t) i] = (float) (0.35875 - 0.48829 * std::cos (x) + 0.14128 * std::cos (2 * x) - 0.01168 * std::cos (3 * x));
-        windowPower += (double) window[(size_t) i] * window[(size_t) i];
+        double w = 0;
+        for (int t = 0; t < 7; ++t)
+            w += (t % 2 ? -a[t] : a[t]) * std::cos (t * x);
+        window[(size_t) i] = w;
+        windowPower += w * w;
     }
 
-    juce::dsp::FFT fft (order);
-    std::vector<float> work ((size_t) n * 2);
+    std::vector<std::complex<double>> work ((size_t) n);
     int frames = 0;
 
     for (const auto& ch : channels)
     {
         for (size_t start = 0; start + (size_t) n <= ch.size(); start += (size_t) hop)
         {
-            std::fill (work.begin(), work.end(), 0.0f);
             for (int i = 0; i < n; ++i)
-                work[(size_t) i] = ch[start + (size_t) i] * window[(size_t) i];
+                work[(size_t) i] = { (double) ch[start + (size_t) i] * window[(size_t) i], 0.0 };
 
-            fft.performRealOnlyForwardTransform (work.data(), true);
+            fftDouble (work);
 
             for (int k = 0; k <= n / 2; ++k)
-            {
-                const double re = work[(size_t) (2 * k)], im = work[(size_t) (2 * k + 1)];
-                s.power[(size_t) k] += re * re + im * im;
-            }
+                s.power[(size_t) k] += std::norm (work[(size_t) k]);
 
             ++frames;
         }
@@ -62,7 +100,8 @@ Spectrum powerSpectrum (const std::vector<std::vector<float>>& channels, double 
 
 double harmonicToleranceHz (const Spectrum& s, double f0, int h)
 {
-    return 4.5 * s.binHz() + h * f0 * 0.0012;
+    // the 7-term window's main lobe is +-7 bins
+    return 7.5 * s.binHz() + h * f0 * 0.0012;
 }
 
 //==============================================================================
@@ -249,7 +288,7 @@ AliasNote analyse (const Spectrum& s, int note, double expectedF0, float peakDbf
             continue;
 
         const float v = r.spectrumDb[(size_t) k];
-        bool isPeak = v > -140.0f;
+        bool isPeak = v > -195.0f;
         for (int j = k - 3; j <= k + 3 && isPeak; ++j)
             if (j != k && r.spectrumDb[(size_t) j] > v)
                 isPeak = false;
@@ -268,6 +307,24 @@ AliasNote analyse (const Spectrum& s, int note, double expectedF0, float peakDbf
     }
 
     return r;
+}
+
+float measurementFloorDbc (double sampleRate, int order, int frames)
+{
+    static std::mutex lock;
+    static std::map<std::tuple<double, int, int>, float> cache;
+    const std::lock_guard<std::mutex> l (lock);
+    const auto key = std::make_tuple (sampleRate, order, frames);
+    if (auto it = cache.find (key); it != cache.end()) return it->second;
+
+    // a pure sine, rounded to float as any plug-in's output is, off a bin centre
+    const double f = 997.3 * sampleRate / 44100.0;
+    std::vector<float> x ((size_t) samplesNeeded (order, frames));
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * f * (double) i / sampleRate));
+
+    const auto r = analyse (powerSpectrum ({ x }, sampleRate, order), 0, f, -6.0f);
+    return cache[key] = r.worstSpurDbc;
 }
 
 } // namespace HarmonicAnalysis

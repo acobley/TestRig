@@ -65,6 +65,17 @@ struct AliasNote
     float inharmonicDbc = -200.0f;   // all non-harmonic power / harmonic power
     std::vector<float> spectrumDb;   // power spectrum, dB relative to the strongest bin (numBins)
     std::vector<int> spurBins;       // non-harmonic peaks within 80 dB of the top
+    float floorDbc = -200.0f;        // the measurement's own floor (HarmonicAnalysis::measurementFloorDbc)
+
+    /** The worst spur is the measurement's floor, not the plug-in: within 6 dB of it */
+    bool belowFloor() const { return worstSpurDbc <= floorDbc + 6.0f; }
+
+    /** "-71.3 dBc", or "below the -158 dBc measurement floor" */
+    juce::String spurText (int decimals = 1) const
+    {
+        return belowFloor() ? "below the " + juce::String (juce::roundToInt (floorDbc + 6.0f)) + " dBc measurement floor"
+                            : juce::String (worstSpurDbc, decimals) + " dBc";
+    }
 };
 
 struct AliasRate

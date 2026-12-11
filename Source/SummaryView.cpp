@@ -107,10 +107,12 @@ void SummaryView::paint (Graphics& g)
     for (size_t i = 0; i < report->aliasing.rates.size(); ++i)
     {
         auto& rate = report->aliasing.rates[i];
-        float worstDbc = -200; int note = 0;
-        for (auto& n : rate.notes) if (! n.silent && n.worstSpurDbc > worstDbc) { worstDbc = n.worstSpurDbc; note = n.note; }
-        c[0].lines.add (String (rate.sampleRate / 1000.0, 1) + " kHz:  worst " + String (worstDbc, 1) + " dBc on "
-                        + MidiMessage::getMidiNoteName (note, true, true, 4));
+        const AliasNote* w = nullptr;
+        for (auto& n : rate.notes) if (! n.silent && (w == nullptr || n.worstSpurDbc > w->worstSpurDbc)) w = &n;
+        c[0].lines.add (String (rate.sampleRate / 1000.0, 1) + " kHz:  "
+                        + (w == nullptr ? String ("silent")
+                           : w->belowFloor() ? "below the " + String (roundToInt (w->floorDbc + 6.0f)) + " dBc floor"
+                                             : "worst " + String (w->worstSpurDbc, 1) + " dBc on " + MidiMessage::getMidiNoteName (w->note, true, true, 4)));
     }
 
     c[1] = { "Denormals", report->isEffect ? "Does it slow down, or leave tiny values behind, once the input stops?"

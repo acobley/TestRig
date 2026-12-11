@@ -202,6 +202,46 @@ int main()
         check (std::abs (SampleCheck::magnitude (std::numeric_limits<float>::denorm_min()) - 1.401298464e-45) < 1e-50, "denormal magnitude exact");
     }
 
+    std::cout << "Measurement floor (7-term Blackman-Harris, double FFT)\n";
+    {
+        const int order = fftOrderFor (sr);
+        const auto sine = [&] (double spurDbc)
+        {
+            std::vector<float> x ((size_t) n);
+            const double spurAmp = 0.5 * std::pow (10.0, spurDbc / 20.0);
+            for (size_t i = 0; i < x.size(); ++i)
+                x[i] = (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * 997.3 * (double) i / sr)
+                                + (spurDbc > -300 ? spurAmp * std::sin (juce::MathConstants<double>::twoPi * 4321.7 * (double) i / sr) : 0.0));
+            return Signal { x };
+        };
+
+        auto pure = measure (sine (-1000), sr, 0, 997.3);
+        const float floorDbc = measurementFloorDbc (sr, order, 3);
+        std::cout << "    pure float sine: worst spur " << pure.worstSpurDbc << " dBc; measurement floor " << floorDbc << " dBc\n";
+        check (pure.worstSpurDbc < -140.0f, "pure sine: worst spur below -140 dBc");
+        check (floorDbc < -140.0f, "measurement floor below -140 dBc");
+        pure.floorDbc = floorDbc;
+        check (pure.belowFloor(), "pure sine reported as below the floor");
+
+        auto spur = measure (sine (-100.0), sr, 0, 997.3);
+        spur.floorDbc = floorDbc;
+        std::cout << "    sine + -100 dBc spur: worst spur " << spur.worstSpurDbc << " dBc at " << spur.worstSpurHz << " Hz\n";
+        check (std::abs (spur.worstSpurDbc + 100.0f) < 3.0f, "a -100 dBc spur measures -100 dBc (+-3)");
+        check (std::abs (spur.worstSpurHz - 4321.7f) < 5.0f, "at its frequency");
+        check (! spur.belowFloor(), "and isn't mistaken for the floor");
+    }
+
+    std::cout << "Denormal tail rules\n";
+    {
+        using DenormalRules::Tail;
+        check (DenormalRules::classifyTail (0.0) == Tail::silent, "exact zero is silent");
+        check (DenormalRules::classifyTail (std::pow (10.0, -465.9 / 20.0)) == Tail::normalFloat,
+               "-466 dBFS (VocalFilter's tail) is a normal float, not a denormal: no warning");
+        check (DenormalRules::classifyTail (1.0e-39) == Tail::denormal, "1e-39 (below FLT_MIN) is in the denormal range");
+        check (DenormalRules::classifyTail (std::numeric_limits<float>::denorm_min()) == Tail::denormal, "the smallest denormal is a denormal");
+        check (DenormalRules::classifyTail (1.0e-6) == Tail::audible, "-120 dBFS is still sounding");
+    }
+
     std::cout << (failures == 0 ? "\nAll passed\n" : "\nFAILURES: ") << (failures == 0 ? "" : juce::String (failures).toRawUTF8()) << "\n";
     return failures == 0 ? 0 : 1;
 }

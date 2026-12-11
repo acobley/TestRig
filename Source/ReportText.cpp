@@ -61,10 +61,11 @@ String make (const TestReport& r)
     s << "Aliasing  [" << verdictName (r.aliasing.verdict) << "]  " << r.aliasing.summary << "\n";
     for (auto& rate : r.aliasing.rates)
     {
-        float worstDbc = -200; int worstNote = 0;
-        for (auto& n : rate.notes) if (! n.silent && n.worstSpurDbc > worstDbc) { worstDbc = n.worstSpurDbc; worstNote = n.note; }
-        s << "    " << rate.sampleRate << " Hz: worst spur " << String (worstDbc, 1) << " dBc ("
-          << MidiMessage::getMidiNoteName (worstNote, true, true, 4) << ")\n";
+        const AliasNote* worst = nullptr;
+        for (auto& n : rate.notes) if (! n.silent && (worst == nullptr || n.worstSpurDbc > worst->worstSpurDbc)) worst = &n;
+        if (worst == nullptr) { s << "    " << rate.sampleRate << " Hz: silent\n"; continue; }
+        s << "    " << rate.sampleRate << " Hz: worst spur " << worst->spurText()
+          << (worst->belowFloor() ? String() : " (" + MidiMessage::getMidiNoteName (worst->note, true, true, 4) + ")") << "\n";
     }
 
     s << "\nDenormals [" << verdictName (r.denormals.verdict) << "]  " << r.denormals.summary << "\n";
@@ -88,13 +89,13 @@ String make (const TestReport& r)
 
 String aliasCsv (const TestReport& r)
 {
-    String s ("sample_rate,note,note_name,expected_f0_hz,measured_f0_hz,peak_dbfs,worst_spur_dbc,worst_spur_hz,inharmonic_dbc,silent\n");
+    String s ("sample_rate,note,note_name,expected_f0_hz,measured_f0_hz,peak_dbfs,worst_spur_dbc,worst_spur_hz,inharmonic_dbc,silent,measurement_floor_dbc,below_floor\n");
     for (auto& rate : r.aliasing.rates)
         for (auto& n : rate.notes)
             s << rate.sampleRate << "," << n.note << "," << MidiMessage::getMidiNoteName (n.note, true, true, 4) << ","
               << String (n.expectedF0, 3) << "," << String (n.measuredF0, 3) << "," << String (n.peakDbfs, 2) << ","
               << String (n.worstSpurDbc, 2) << "," << String (n.worstSpurHz, 1) << "," << String (n.inharmonicDbc, 2) << ","
-              << (n.silent ? "1" : "0") << "\n";
+              << (n.silent ? "1" : "0") << "," << String (n.floorDbc, 1) << "," << (! n.silent && n.belowFloor() ? "1" : "0") << "\n";
     return s;
 }
 

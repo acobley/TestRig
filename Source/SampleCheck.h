@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cmath>
+#include <limits>
 
 //==============================================================================
 /** Classifies samples by their bits, so the answer can't be changed by
@@ -92,4 +93,30 @@ namespace SampleCheck
 
         bool bad() const noexcept { return nans + infs > 0; }
     };
+}
+
+//==============================================================================
+/** How the denormal test judges a tail that never reaches exact zero. Kept
+    here, free of plug-ins, so tests/AnalysisTests.cpp can check it. */
+namespace DenormalRules
+{
+    /** Above this a tail is a sound, not a residue (-140 dBFS). */
+    constexpr double audibleDbfs = -140.0;
+
+    enum class Tail
+    {
+        silent,         // exact zero
+        denormal,       // nonzero but below the smallest normal float (~-758 dBFS): the denormal trap
+        normalFloat,    // a normal float far below audibility: a slow decay, harmless
+        audible         // above -140 dBFS: still sounding
+    };
+
+    inline Tail classifyTail (double peak)
+    {
+        peak = std::abs (peak);
+        if (peak == 0.0) return Tail::silent;
+        if (peak < (double) std::numeric_limits<float>::min()) return Tail::denormal;
+        if (peak > std::pow (10.0, audibleDbfs / 20.0)) return Tail::audible;
+        return Tail::normalFloat;
+    }
 }

@@ -82,7 +82,7 @@ void AliasView::fillNoteBox()
     {
         const auto& n = rt->notes[i];
         String text = noteLabel (n.note) + "  (" + Theme::formatHz (n.expectedF0) + ")";
-        text << (n.silent ? String ("  silent") : "  " + String (n.worstSpurDbc, 1) + " dBc");
+        text << (n.silent ? String ("  silent") : n.belowFloor() ? String ("  below floor") : "  " + String (n.worstSpurDbc, 1) + " dBc");
         if ((int) i == worst) text << "  worst";
         noteBox.addItem (text, (int) i + 1);
     }
@@ -345,7 +345,7 @@ void AliasView::paint (Graphics& g)
                 {
                     auto& n = r.notes[(size_t) i];
                     lines.add (String (r.sampleRate / 1000.0, 1) + " kHz:  "
-                               + (n.silent ? String ("silent") : String (n.worstSpurDbc, 1) + " dBc at " + Theme::formatHz (n.worstSpurHz)));
+                               + (n.silent ? String ("silent") : n.belowFloor() ? n.spurText() : String (n.worstSpurDbc, 1) + " dBc at " + Theme::formatHz (n.worstSpurHz)));
                 }
             Theme::drawTooltip (g, mouse, lines, getLocalBounds().toFloat());
         }
@@ -511,8 +511,9 @@ void AliasView::paintSpectrum (Graphics& g)
     sectionTitle (g, titleRow, (report->isEffect ? "Output for a " + Theme::formatHz (n.expectedF0) + " input tone (" + noteLabel (n.note) + ")"
                                                  : "Spectrum of " + noteLabel (n.note)) + " at " + String (rt->sampleRate / 1000.0, 1) + " kHz",
                   n.silent ? String ("silent: not judged")
-                           : "f0 " + Theme::formatHz (n.measuredF0) + ",  worst spur " + String (n.worstSpurDbc, 1) + " dBc at "
-                             + Theme::formatHz (n.worstSpurHz) + ",  all non-harmonic energy " + String (n.inharmonicDbc, 1) + " dBc.");
+                           : "f0 " + Theme::formatHz (n.measuredF0) + ",  worst spur "
+                             + (n.belowFloor() ? n.spurText() : String (n.worstSpurDbc, 1) + " dBc at " + Theme::formatHz (n.worstSpurHz))
+                             + ",  all non-harmonic energy " + String (n.inharmonicDbc, 1) + " dBc.");
 
     const auto p = spectrumPlot();
     const auto xt = p.logX ? std::vector<double> { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 40000 }

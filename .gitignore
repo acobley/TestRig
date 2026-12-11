@@ -8,3 +8,4 @@ installer/.built-from
 *.cer
 *.p8
 *.key
+reports/

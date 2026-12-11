@@ -560,7 +560,9 @@ void TestRunner::runAliasing (AliasResult& result)
             plugin.reset();
 
             const auto spectrum = HarmonicAnalysis::powerSpectrum (captured, sr, order);
-            rate.notes.push_back (HarmonicAnalysis::analyse (spectrum, note, HarmonicAnalysis::noteHz (note), toDb (peak)));
+            auto measured = HarmonicAnalysis::analyse (spectrum, note, HarmonicAnalysis::noteHz (note), toDb (peak));
+            measured.floorDbc = HarmonicAnalysis::measurementFloorDbc (sr, order, frames);
+            rate.notes.push_back (std::move (measured));
             ++done;
         }
 
@@ -598,6 +600,14 @@ void TestRunner::runAliasing (AliasResult& result)
     result.verdict = worstDbc > settings.aliasFailDbc ? Verdict::fail
                    : worstDbc > settings.aliasWarnDbc ? Verdict::warn
                                                       : Verdict::pass;
+
+    if (worstNote->belowFloor())
+    {
+        result.summary = "Every non-harmonic spur is " + worstNote->spurText() + ", at every "
+                       + String (isEffect ? "input tone" : "note") + " and sample rate: nothing measurable.";
+        log ("Aliasing: " + result.summary);
+        return;
+    }
 
     result.summary = "Worst non-harmonic spur " + String (worstDbc, 1) + " dBc at "
                    + String (roundToInt (worstNote->worstSpurHz)) + " Hz, "
@@ -795,15 +805,35 @@ void TestRunner::runDenormals (DenormalResult& r)
 
     if (r.silentAfterSeconds >= 0)
         f.add ("[pass] Output reaches exact zero " + String (r.silentAfterSeconds - r.noteOffSeconds, 2) + " s after " + stopped + " and stays there.");
-    else if (r.finalPeak < 1.0e-7f)
-    {
-        f.add ("[warn] Output never settles: " + String (roundToInt (tailAfter - r.noteOffSeconds)) + " s after " + stopped + " it is still "
-               + dbString (r.finalPeak) + ", not zero. A tiny value that never dies away is the classic denormal trap.");
-        v = worst (v, Verdict::warn);
-    }
     else
-        f.add ("[info] Still sounding at the end of the tail (" + dbString (r.finalPeak) + "): a long release? "
-               "Lengthen the tail to see it end.");
+    {
+        const String after = String (roundToInt (tailAfter - r.noteOffSeconds)) + " s after " + stopped;
+        switch (DenormalRules::classifyTail (r.finalPeak))
+        {
+            case DenormalRules::Tail::denormal:
+                f.add ("[warn] Output never settles: " + after + " it is still " + dbString (r.finalPeak)
+                       + ", inside the denormal range (below " + dbString (std::numeric_limits<float>::min())
+                       + "). A tiny value that never dies away is the classic denormal trap.");
+                v = worst (v, Verdict::warn);
+                break;
+
+            case DenormalRules::Tail::audible:
+                f.add ("[warn] Still sounding " + after + " (" + dbString (r.finalPeak) + ", above "
+                       + String (roundToInt (DenormalRules::audibleDbfs)) + " dBFS): a long release or tail? "
+                         "Lengthen the tail to see it end; otherwise something never decays.");
+                v = worst (v, Verdict::warn);
+                break;
+
+            case DenormalRules::Tail::normalFloat:
+                f.add ("[info] The tail decays to " + dbString (r.finalPeak) + " (" + after + ") without reaching exact zero. "
+                       "That is a normal float, far below audibility and not a denormal (they start below "
+                       + dbString (std::numeric_limits<float>::min()) + ").");
+                break;
+
+            case DenormalRules::Tail::silent:
+                break;
+        }
+    }
 
     if (r.appleSilicon)
         f.add ("[info] Measured on Apple Silicon, where denormal arithmetic costs little in hardware: the CPU figures "
