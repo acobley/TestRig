@@ -1166,7 +1166,7 @@ void TestRunner::runResponse (ResponseResult& result)
             else if (off > 2)
                 result.findings.add (where + "the impulse response peaks " + String (off) + " samples (" + String (1000.0 * off / rr.sampleRate, 2)
                                      + " ms) after the reported latency of " + String (rr.reportedLatency)
-                                     + ". Normal for linear-phase filters, delays and reverbs; for anything else it's an unreported latency.");
+                                     + ". Filters, delays and reverbs do this; if the effect should have no delay, check its latency reporting.");
             else
                 result.findings.add ("[pass] " + where + "the output lines up with the reported latency (" + String (rr.reportedLatency) + " samples).");
         }

@@ -1,6 +1,8 @@
 // TestRigCli: the same tests without the window, for scripts and CI.
 //
-//   TestRigCli <plugin.vst3> [options]
+//   TestRigCli <plugin> [options]
+//     <plugin> is a .vst3 or .component bundle, or an Audio Unit identifier
+//     such as "AudioUnit:Synths/aumu,NTWS,KORG" (as the app's list shows)
 //     --rates 44100,96000     sample rates for the aliasing sweep (the first is used for the others)
 //     --block 512             block size
 //     --notes 36-108          note range for the aliasing sweep
@@ -12,6 +14,8 @@
 //     --level -6              an effect's test-tone level, dBFS peak
 //     --set "Name=0.5"        set a parameter (normalised 0-1) before testing; repeatable
 //     --csv <folder>          also write aliasing.csv, nan-cases.csv (and response.csv) there
+//     --settle 2              seconds to run the message loop after loading, before testing
+//                             (plug-ins that check a licence or load content asynchronously)
 //
 // Exit code: 0 pass or warn, 1 fail, 2 couldn't run.
 
@@ -20,6 +24,17 @@
 #include <iostream>
 
 using namespace juce;
+
+namespace
+{
+    constexpr double defaultSettleSeconds = 1.0;
+
+    /** An Audio Unit MIDI processor ('aumi'): MIDI in, MIDI out, no audio. */
+    bool isMidiEffect (const PluginDescription& d)
+    {
+        return d.pluginFormatName == "AudioUnit" && d.fileOrIdentifier.contains ("/aumi,");
+    }
+}
 
 int main (int argc, char* argv[])
 {
@@ -30,8 +45,8 @@ int main (int argc, char* argv[])
 
     if (args.isEmpty() || args[0].startsWith ("-"))
     {
-        std::cerr << "usage: TestRigCli <plugin.vst3> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
-                     "                   [--tail 20] [--only aliasing,denormals,nan,response] [--sweep 3] [--params 256] [--level -6] [--set Name=0.5] [--csv folder]\n";
+        std::cerr << "usage: TestRigCli <plugin.vst3|.component|AU id> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
+                     "                   [--tail 20] [--only aliasing,denormals,nan,response] [--sweep 3] [--params 256] [--level -6] [--set Name=0.5] [--csv folder] [--settle 2]\n";
         return 2;
     }
 
@@ -61,15 +76,22 @@ int main (int argc, char* argv[])
     AudioPluginFormatManager formats;
     formats.addDefaultFormats();
 
-    const auto path = File::getCurrentWorkingDirectory().getChildFile (args[0]).getFullPathName();
+    // a path (relative to here) or an Audio Unit identifier, used as it is
+    const auto path = args[0].startsWith ("AudioUnit:") ? args[0]
+                                                        : File::getCurrentWorkingDirectory().getChildFile (args[0]).getFullPathName();
     OwnedArray<PluginDescription> found;
     for (auto* f : formats.getFormats())
         if (f->fileMightContainThisPluginType (path))
             f->findAllTypesForFile (found, path);
 
+    // MIDI-only effects make no audio to test
+    for (int i = found.size(); --i >= 0;)
+        if (isMidiEffect (*found[i]))
+            found.remove (i);
+
     if (found.isEmpty())
     {
-        std::cerr << "No plug-in found in " << path << "\n";
+        std::cerr << "No instrument or audio effect found in " << path << "\n";
         return 2;
     }
 
@@ -77,13 +99,30 @@ int main (int argc, char* argv[])
     const PluginDescription* desc = found[0];
     for (auto* d : found) if (d->isInstrument) { desc = d; break; }
 
+    // Created asynchronously, with the message loop running, as a DAW does:
+    // some plug-ins (AUv3, some AUs) can't be created any other way, and
+    // some finish setting up (a licence check, content) on the message thread.
     String error;
-    auto instance = formats.createPluginInstance (*desc, s.sampleRates.empty() ? 44100.0 : s.sampleRates.front(), s.blockSize, error);
+    std::unique_ptr<AudioPluginInstance> instance;
+    bool loaded = false;
+    formats.createPluginInstanceAsync (*desc, s.sampleRates.empty() ? 44100.0 : s.sampleRates.front(), s.blockSize,
+                                       [&] (std::unique_ptr<AudioPluginInstance> i, const String& e)
+                                       {
+                                           instance = std::move (i);
+                                           error = e;
+                                           loaded = true;
+                                       });
+    for (int waited = 0; ! loaded && waited < 120000; waited += 20)
+        MessageManager::getInstance()->runDispatchLoopUntil (20);
+
     if (instance == nullptr)
     {
-        std::cerr << "Couldn't load " << desc->name << ": " << error << "\n";
+        std::cerr << "Couldn't load " << desc->name << ": " << (loaded ? error : String ("timed out")) << "\n";
         return 2;
     }
+
+    if (const double settle = value ("--settle").isNotEmpty() ? value ("--settle").getDoubleValue() : defaultSettleSeconds; settle > 0)
+        MessageManager::getInstance()->runDispatchLoopUntil ((int) (settle * 1000));
 
     for (int i = 0; i < args.size() - 1; ++i)
     {

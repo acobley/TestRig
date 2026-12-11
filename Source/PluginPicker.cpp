@@ -36,11 +36,11 @@ PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, Fil
     list.setColour (ListBox::backgroundColourId, Theme::surface);
     addAndMakeVisible (list);
 
-    scanButton.setTooltip ("Look for VST3 instruments and effects in the standard folders");
+    scanButton.setTooltip ("Look for VST3 instruments and effects in the standard folders, and every Audio Unit on the system");
     scanButton.onClick = [this] { scan(); };
     addAndMakeVisible (scanButton);
 
-    addButton.setTooltip ("Add one .vst3 bundle from anywhere, such as a build folder");
+    addButton.setTooltip ("Add one .vst3 or .component bundle from anywhere, such as a build folder");
     addButton.onClick = [this] { addFile(); };
     addAndMakeVisible (addButton);
 
@@ -61,12 +61,16 @@ PluginPicker::~PluginPicker()
     stopThread (20000);
 }
 
-AudioPluginFormat* PluginPicker::vst3() const
+bool PluginPicker::isTestable (const PluginDescription& d)
 {
-    for (auto* f : formats.getFormats())
-        if (f->getName() == "VST3")
-            return f;
-    return nullptr;
+    // VST3 and Audio Units; not an AU MIDI processor ('aumi'): no audio to test
+    return (d.pluginFormatName == "VST3" || d.pluginFormatName == "AudioUnit")
+        && ! (d.pluginFormatName == "AudioUnit" && d.fileOrIdentifier.contains ("/aumi,"));
+}
+
+String PluginPicker::formatTag (const PluginDescription& d)
+{
+    return d.pluginFormatName == "AudioUnit" ? "AU" : d.pluginFormatName;
 }
 
 void PluginPicker::refresh()
@@ -77,11 +81,16 @@ void PluginPicker::refresh()
 
     shown.clear();
     for (auto& d : known.getTypes())
-        if (d.isInstrument != showEffects && d.pluginFormatName == "VST3"
+        if (d.isInstrument != showEffects && isTestable (d)
             && (filter.isEmpty() || d.name.containsIgnoreCase (filter) || d.manufacturerName.containsIgnoreCase (filter)))
             shown.add (d);
 
-    std::sort (shown.begin(), shown.end(), [] (auto& a, auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
+    // by name, then VST3 before AU for the same plug-in
+    std::sort (shown.begin(), shown.end(), [] (auto& a, auto& b)
+    {
+        const int c = a.name.compareIgnoreCase (b.name);
+        return c != 0 ? c < 0 : a.pluginFormatName.compare (b.pluginFormatName) > 0;
+    });
     list.updateContent();
     list.repaint();
 
@@ -92,7 +101,7 @@ void PluginPicker::refresh()
 void PluginPicker::select (const String& id)
 {
     for (auto& d : known.getTypes())
-        if (d.fileOrIdentifier == id && d.isInstrument == showEffects)
+        if (d.fileOrIdentifier == id && d.isInstrument == showEffects && isTestable (d))
         {
             kindTabs.setCurrentTabIndex (d.isInstrument ? 0 : 1);   // refreshes, synchronously
             break;
@@ -117,12 +126,24 @@ void PluginPicker::paintListBoxItem (int row, Graphics& g, int w, int h, bool se
         g.fillRect (0, 0, w, h);
     }
 
+    // the format, as a tag on the right, so the VST3 and the AU of one plug-in tell apart
+    const auto tag = formatTag (d);
+    g.setFont (Theme::font (11.0f, true));
+    const float tagW = GlyphArrangement::getStringWidth (g.getCurrentFont(), tag) + 12.0f;
+    const auto tagBox = Rectangle<float> ((float) w - tagW - 8.0f, 6.0f, tagW, 16.0f);
+    g.setColour (Theme::raised);
+    g.fillRoundedRectangle (tagBox, 3.0f);
+    g.setColour (Theme::inkDim);
+    g.drawText (tag, tagBox, Justification::centred);
+
     g.setColour (Theme::ink);
     g.setFont (Theme::font (14.0f, true));
-    g.drawText (d.name, 10, 4, w - 16, 18, Justification::centredLeft);
+    g.drawText (d.name, 10, 4, w - 26 - (int) tagW, 18, Justification::centredLeft);
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (12.0f));
-    g.drawText (d.manufacturerName + "  " + d.version + "  -  " + File (d.fileOrIdentifier).getParentDirectory().getFileName(),
+    const String where = d.pluginFormatName == "AudioUnit" ? d.category
+                                                           : File (d.fileOrIdentifier).getParentDirectory().getFileName();
+    g.drawText (d.manufacturerName + "  " + d.version + (where.isNotEmpty() ? "  -  " + where : String()),
                 10, 21, w - 16, 15, Justification::centredLeft);
 }
 
@@ -154,8 +175,14 @@ void PluginPicker::scan()
 
 void PluginPicker::run()
 {
-    if (auto* f = vst3())
+    // every format: VST3 in its standard folders; Audio Units, where the
+    // folders are ignored and every registered component is listed
+    const auto all = formats.getFormats();
+    const int numFormats = jmax (1, all.size());
+
+    for (int i = 0; i < all.size() && ! threadShouldExit(); ++i)
     {
+        auto* f = all[i];
         PluginDirectoryScanner scanner (known, *f, f->getDefaultLocationsToSearch(), true, deadMansPedal, true);
         String name;
         for (;;)
@@ -163,10 +190,11 @@ void PluginPicker::run()
             if (threadShouldExit()) break;
             {
                 const ScopedLock sl (nameLock);
+                scanningFormat = f->getName() == "AudioUnit" ? "AU" : f->getName();
                 scanningName = scanner.getNextPluginFileThatWillBeScanned();
             }
             const bool more = scanner.scanNextFile (true, name);
-            threadProgress = scanner.getProgress();
+            threadProgress = ((double) i + jlimit (0.0f, 1.0f, scanner.getProgress())) / numFormats;
             if (! more) break;
         }
     }
@@ -179,8 +207,10 @@ void PluginPicker::timerCallback()
     progress = threadProgress.load();
     {
         const ScopedLock sl (nameLock);
-        scanLabel.setText ("Scanning " + File::createFileWithoutCheckingPath (scanningName).getFileNameWithoutExtension(),
-                           dontSendNotification);
+        // an AU's "file" is its identifier, e.g. AudioUnit:Synths/aumu,NTWS,KORG
+        const auto shortName = scanningName.startsWith ("AudioUnit:") ? scanningName.fromLastOccurrenceOf ("/", false, false)
+                                                                     : File::createFileWithoutCheckingPath (scanningName).getFileNameWithoutExtension();
+        scanLabel.setText ("Scanning " + scanningFormat + ": " + shortName, dontSendNotification);
     }
 
     if (scanning)
@@ -198,16 +228,20 @@ void PluginPicker::timerCallback()
 
 void PluginPicker::addFile()
 {
-    chooser = std::make_unique<FileChooser> ("Choose a VST3 instrument or effect", File(), "*.vst3");
+    chooser = std::make_unique<FileChooser> ("Choose a VST3 or Audio Unit instrument or effect", File(), "*.vst3;*.component");
     chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::canSelectDirectories,
                           [this] (const FileChooser& fc)
     {
         const auto file = fc.getResult();
-        auto* f = vst3();
-        if (file == File() || f == nullptr) return;
+        if (file == File()) return;
 
         OwnedArray<PluginDescription> found;
-        known.scanAndAddFile (file.getFullPathName(), true, found, *f);
+        for (auto* f : formats.getFormats())
+            if (f->fileMightContainThisPluginType (file.getFullPathName()))
+                known.scanAndAddFile (file.getFullPathName(), true, found, *f);
+        for (int i = found.size(); --i >= 0;)
+            if (! isTestable (*found[i]))
+                found.remove (i);
 
         // the instrument if there is one, else the first effect
         const PluginDescription* inst = found.isEmpty() ? nullptr : found[0];
@@ -216,7 +250,7 @@ void PluginPicker::addFile()
         if (inst == nullptr)
         {
             AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Couldn't load it",
-                                              file.getFileName() + " couldn't be loaded as a VST3.");
+                                              file.getFileName() + " couldn't be loaded as a VST3 or an Audio Unit.");
             return;
         }
 
@@ -234,8 +268,8 @@ void PluginPicker::paintOverChildren (Graphics& g)
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (13.0f));
         const String kind (showEffects ? "effects" : "instruments");
-        g.drawFittedText (known.getNumTypes() == 0 ? "No plug-ins yet: press Scan, or Add one .vst3 directly."
-                                                   : "No VST3 " + kind + (search.isEmpty() ? " found." : " match."),
+        g.drawFittedText (known.getNumTypes() == 0 ? "No plug-ins yet: press Scan, or Add one .vst3 or .component directly."
+                                                   : "No " + kind + (search.isEmpty() ? " found." : " match."),
                           list.getBounds().reduced (14), Justification::centred, 4);
     }
 }

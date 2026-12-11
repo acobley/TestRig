@@ -195,8 +195,13 @@ MainComponent::MainComponent()
     for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView })
         v->setReport (nullptr);
 
-    if (known.getNumTypes() == 0)
+    // scan when there's nothing known yet, and once after Audio Units were
+    // added (lists saved before then hold only VST3s)
+    if (known.getNumTypes() == 0 || ! properties.getUserSettings()->getBoolValue ("scannedAudioUnits"))
+    {
+        properties.getUserSettings()->setValue ("scannedAudioUnits", true);
         MessageManager::callAsync ([sp = SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->picker->scan(); });
+    }
 
     const auto last = properties.getUserSettings()->getValue ("lastPlugin");
     if (last.isNotEmpty())
@@ -221,36 +226,75 @@ MainComponent::~MainComponent()
 //==============================================================================
 void MainComponent::choose (const PluginDescription& d)
 {
-    if (run != nullptr || (d.fileOrIdentifier == description.fileOrIdentifier && d.uniqueId == description.uniqueId && instance != nullptr))
+    if (run != nullptr || (d.fileOrIdentifier == description.fileOrIdentifier && d.uniqueId == description.uniqueId
+                           && (instance != nullptr || loading)))
         return;
 
     unload();
     description = d;
+    loading = true;
+    const int generation = ++loadGeneration;
     statusLabel.setText ("Loading " + d.name + "...", dontSendNotification);
+    updateButtons();
 
-    String error;
-    instance = formats.createPluginInstance (d, rateChoices[0], 512, error);
+    // Asynchronously, as a DAW does: some plug-ins (AUv3, some AUs) can only
+    // be created that way. A callback for a plug-in picked before this one is
+    // dropped (and its instance deleted).
+    formats.createPluginInstanceAsync (d, rateChoices[0], 512,
+        [sp = SafePointer<MainComponent> (this), generation] (std::unique_ptr<AudioPluginInstance> created, const String& error)
+        {
+            if (sp != nullptr && generation == sp->loadGeneration)
+                sp->loaded (std::move (created), error);
+        });
+}
+
+void MainComponent::loaded (std::unique_ptr<AudioPluginInstance> created, const String& error)
+{
+    instance = std::move (created);
 
     if (instance == nullptr)
     {
+        loading = false;
         loadedLabel.setText ({}, dontSendNotification);
-        statusLabel.setText ("Couldn't load " + d.name + ": " + error, dontSendNotification);
-        appendLog ("Couldn't load " + d.fileOrIdentifier + ": " + error);
-    }
-    else
-    {
-        loadedLabel.setText (d.name + " loaded", dontSendNotification);
-        statusLabel.setText (String (d.isInstrument ? "Instrument" : "Effect") + ", " + String (instance->getParameters().size())
-                             + " parameters. Set it up with Edit Patch, then Run Tests.",
-                             dontSendNotification);
-        properties.getUserSettings()->setValue ("lastPlugin", d.fileOrIdentifier);
+        statusLabel.setText ("Couldn't load " + description.name + ": " + error, dontSendNotification);
+        appendLog ("Couldn't load " + description.fileOrIdentifier + ": " + error);
+        updateButtons();
+        if (std::exchange (whenReady, nullptr) != nullptr && quitAfterRun)
+            JUCEApplication::quit();
+        return;
     }
 
+    // Give it time on the message thread before anything plays it or opens
+    // its editor. Some plug-ins finish setting up there after they're
+    // created: Korg's wavestate checks its licence that way, and if audio
+    // starts first it stays silent and says it isn't activated.
+    statusLabel.setText ("Loading " + description.name + "... (letting it finish setting up)", dontSendNotification);
+    Timer::callAfterDelay (settleMilliseconds, [sp = SafePointer<MainComponent> (this), generation = loadGeneration]
+    {
+        if (sp != nullptr && generation == sp->loadGeneration && sp->instance != nullptr)
+            sp->ready();
+    });
+}
+
+void MainComponent::ready()
+{
+    loading = false;
+    loadedLabel.setText (description.name + " (" + PluginPicker::formatTag (description) + ") loaded", dontSendNotification);
+    statusLabel.setText (String (description.isInstrument ? "Instrument" : "Effect") + ", " + String (instance->getParameters().size())
+                         + " parameters. Set it up with Edit Patch, then Run Tests.",
+                         dontSendNotification);
+    properties.getUserSettings()->setValue ("lastPlugin", description.fileOrIdentifier);
     updateButtons();
+
+    if (auto f = std::exchange (whenReady, nullptr))
+        f();
 }
 
 void MainComponent::unload()
 {
+    ++loadGeneration;       // a load still under way is no longer wanted
+    loading = false;
+    whenReady = nullptr;
     editorWindow.reset();   // the editor before the instance it belongs to
     instance.reset();
     description = {};
@@ -259,7 +303,7 @@ void MainComponent::unload()
 
 void MainComponent::openEditor()
 {
-    if (instance == nullptr || run != nullptr) return;
+    if (instance == nullptr || loading || run != nullptr) return;
 
     if (editorWindow != nullptr)
     {
@@ -352,9 +396,10 @@ void MainComponent::updateButtons()
     bool anyRate = false;
     for (auto* b : rateButtons) anyRate = anyRate || b->getToggleState();
 
-    runButton.setEnabled (! running && instance != nullptr && anyTest && anyRate);
+    const bool ready = instance != nullptr && ! loading;
+    runButton.setEnabled (! running && ready && anyTest && anyRate);
     stopButton.setEnabled (running);
-    editButton.setEnabled (! running && instance != nullptr);
+    editButton.setEnabled (! running && ready);
     exportButton.setEnabled (! running && lastReport != nullptr);
     picker->setEnabled (! running);
 
@@ -367,7 +412,7 @@ void MainComponent::updateButtons()
 //==============================================================================
 void MainComponent::startRun()
 {
-    if (instance == nullptr || run != nullptr) return;
+    if (instance == nullptr || loading || run != nullptr) return;
 
     saveSettings();
     editorWindow.reset();   // nothing else touches the plug-in during the run
@@ -502,11 +547,16 @@ void MainComponent::runFromCommandLine (const StringArray& args)
     if (e >= 0) exportAfterRun = File::getCurrentWorkingDirectory().getChildFile (args[e + 1]);
     quitAfterRun = args.contains ("--quit");
 
-    const auto file = File::getCurrentWorkingDirectory().getChildFile (args[0]);
+    // a .vst3 or .component path, or an Audio Unit identifier as it is
+    const auto path = args[0].startsWith ("AudioUnit:") ? args[0]
+                                                        : File::getCurrentWorkingDirectory().getChildFile (args[0]).getFullPathName();
     OwnedArray<PluginDescription> found;
     for (auto* f : formats.getFormats())
-        if (f->getName() == "VST3")
-            known.scanAndAddFile (file.getFullPathName(), true, found, *f);
+        if (f->fileMightContainThisPluginType (path))
+            known.scanAndAddFile (path, true, found, *f);
+    for (int i = found.size(); --i >= 0;)
+        if (! PluginPicker::isTestable (*found[i]))
+            found.remove (i);
 
     const PluginDescription* pick = found.isEmpty() ? nullptr : found[0];
     for (auto* d : found) if (d->isInstrument) { pick = d; break; }
@@ -514,21 +564,23 @@ void MainComponent::runFromCommandLine (const StringArray& args)
     if (pick != nullptr)
     {
         choose (*pick);
-        picker->select (pick->fileOrIdentifier);
+        picker->select (pick->fileOrIdentifier);   // the same plug-in: doesn't start a second load
 
-        // --set "Name=0.5": a parameter (normalised 0-1), as in TestRigCli
-        if (instance != nullptr)
+        // once it has loaded and settled: --set "Name=0.5" (a parameter,
+        // normalised 0-1, as in TestRigCli), then run
+        whenReady = [this, args]
+        {
             for (int i = 0; i + 1 < args.size(); ++i)
                 if (args[i] == "--set")
                     for (auto* p : instance->getParameters())
                         if (p->getName (256).equalsIgnoreCase (args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim()))
                             p->setValue (jlimit (0.0f, 1.0f, args[i + 1].fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
-
-        startRun();
+            startRun();
+        };
         return;
     }
 
-    appendLog ("No VST3 plug-in in " + file.getFullPathName());
+    appendLog ("No VST3 or Audio Unit instrument or effect in " + path);
     if (quitAfterRun) JUCEApplication::quit();
 }
 

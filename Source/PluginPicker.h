@@ -5,9 +5,10 @@
 
 //==============================================================================
 /** The plug-in list, with an Instruments tab and an Effects tab over the
-    VST3s in the known-plug-in list, a search box, Scan (the standard VST3
-    folders) and Add (one .vst3 bundle, e.g. straight out of a build folder,
-    without installing it).
+    VST3s and Audio Units in the known-plug-in list (each row tagged with its
+    format), a search box, Scan (the standard VST3 folders and every
+    registered Audio Unit) and Add (one .vst3 or .component bundle, e.g.
+    straight out of a build folder, without installing it).
 
     A plug-in that crashes the scan is noted in the dead-man's-pedal file and
     skipped the next time, so a relaunch carries on past it.
@@ -44,7 +45,7 @@ private:
     juce::TextEditor search;
     std::unique_ptr<juce::ChangeListener> tabWatcher;
     juce::ListBox list { "Instruments", this };
-    juce::TextButton scanButton { "Scan" }, addButton { "Add .vst3..." };
+    juce::TextButton scanButton { "Scan" }, addButton { "Add..." };
     double progress = 0;
     juce::ProgressBar progressBar { progress };
     juce::Label scanLabel;
@@ -52,11 +53,16 @@ private:
     std::atomic<double> threadProgress { 0.0 };
     std::atomic<bool> scanning { false };
     juce::CriticalSection nameLock;
-    juce::String scanningName;
+    juce::String scanningName, scanningFormat;
     std::unique_ptr<juce::FileChooser> chooser;
 
     void refresh();
-    juce::AudioPluginFormat* vst3() const;
+public:
+    /** VST3 or AU, and not an AU MIDI processor (no audio to test). */
+    static bool isTestable (const juce::PluginDescription&);
+    /** "VST3" or "AU". */
+    static juce::String formatTag (const juce::PluginDescription&);
+private:
 
     int getNumRows() override { return shown.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;

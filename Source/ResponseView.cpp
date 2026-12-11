@@ -139,7 +139,7 @@ void ResponseView::resized()
 {
     auto r = getLocalBounds().toFloat().reduced (16, 10);
     const int lines = report != nullptr ? report->response.findings.size() : 0;
-    findingsArea = r.removeFromTop (30.0f + 20.0f * (float) lines);
+    findingsArea = r.removeFromTop (50.0f + 20.0f * (float) lines);
     barArea = r.removeFromTop (30);
     r.removeFromTop (4);
     magArea = r.removeFromTop (r.getHeight() * 0.58f);
@@ -223,12 +223,17 @@ void ResponseView::paint (Graphics& g)
     // ---- findings
     {
         auto r = findingsArea;
-        auto head = r.removeFromTop (26);
+        // two lines: what went in, then how to read the graphs
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
-        g.drawText ("A " + String (report->settings.sweepSeconds, 1) + " s log sine sweep, 10 Hz to just under Nyquist, at "
-                    + String (roundToInt (report->settings.fxInputDb)) + " dBFS peak. 0 dB / 0 degrees = straight through; "
-                    "the reported latency is taken out, as a host's delay compensation would.", head, Justification::centredLeft);
+        g.drawFittedText ("A " + String (report->settings.sweepSeconds, 1) + " s log sine sweep, 10 Hz to just under Nyquist, at "
+                              + String (roundToInt (report->settings.fxInputDb)) + " dBFS peak.",
+                          r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        g.setColour (Theme::inkDim);
+        g.setFont (Theme::font (13.0f));
+        g.drawFittedText ("0 dB and 0 degrees mean straight through. The reported latency is taken out, as a host's delay compensation would.",
+                          r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        r.removeFromTop (4);
 
         for (auto& line : res.findings)
         {
@@ -292,7 +297,13 @@ void ResponseView::paint (Graphics& g)
         }
         drawCurves (mp, false);
         if (curves.size() > 1)
-            Theme::drawLegend (g, Rectangle<float> (mp.r.getRight() - 220, mp.r.getY() + 4, 220, 14), legend);
+        {
+            // as wide as its entries (drawLegend's spacing), right-aligned inside the plot
+            g.setFont (Theme::font (12.0f));
+            float w = -18.0f;
+            for (auto& item : legend) w += 19.0f + GlyphArrangement::getStringWidth (g.getCurrentFont(), item.second) + 18.0f;
+            Theme::drawLegend (g, Rectangle<float> (mp.r.getRight() - w - 10.0f, mp.r.getY() + 4, w, 14), legend);
+        }
     }
 
     // ---- phase

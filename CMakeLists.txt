@@ -108,7 +108,8 @@ target_link_libraries(TestRig PRIVATE
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigCli PRODUCT_NAME "TestRigCli")
 target_sources(TestRigCli PRIVATE ${ENGINE_SOURCES} tools/TestRigCli.cpp)
-target_compile_definitions(TestRigCli PRIVATE ${HOST_DEFINITIONS})
+target_compile_definitions(TestRigCli PRIVATE ${HOST_DEFINITIONS}
+    JUCE_MODAL_LOOPS_PERMITTED=1)   # pumps the message loop while a plug-in loads
 target_link_libraries(TestRigCli PRIVATE
     juce::juce_audio_processors
     juce::juce_dsp

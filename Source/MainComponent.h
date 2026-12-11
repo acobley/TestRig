@@ -18,7 +18,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    /** TestRig <plugin.vst3> [--set "Name=0.5"]... [--export <folder>] [--quit]: load that plug-in
+    /** TestRig <plugin.vst3 | .component | AU identifier> [--set "Name=0.5"]... [--export <folder>] [--quit]: load that plug-in
         and run the tests straight away (with the saved settings); then
         optionally save the report and quit. */
     void runFromCommandLine (const juce::StringArray& args);
@@ -64,7 +64,16 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
 
     void choose (const juce::PluginDescription&);
+    void loaded (std::unique_ptr<juce::AudioPluginInstance>, const juce::String& error);
+    void ready();
     void unload();
+
+    // loading: asynchronous, then settleMilliseconds on the message loop
+    // before Edit or Run (see loaded())
+    static constexpr int settleMilliseconds = 1000;
+    bool loading = false;
+    int loadGeneration = 0;
+    std::function<void()> whenReady;   // the command line's --set and run
     void openEditor();
     void startRun();
     void finishRun();

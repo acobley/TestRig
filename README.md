@@ -1,6 +1,6 @@
 # TestRig
 
-A desktop app that loads a VST3 instrument or effect, drives it (MIDI notes
+A desktop app that loads a VST3 or Audio Unit instrument or effect, drives it (MIDI notes
 for an instrument, test audio for an effect), renders its output offline and
 tests it for three faults (and measures an effect's frequency response), with graphs of what it found:
 
@@ -27,8 +27,15 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
 
 1. **Pick an instrument or an effect** on the left: they are on separate
    **Instruments** and **Effects** tabs. The first launch scans the standard
-   VST3 folders. **Add .vst3...** takes a bundle from anywhere, such as a
-   plug-in's own build folder, without installing it, and switches to its tab.
+   VST3 folders and every Audio Unit on the system; **Scan** does it again.
+   Each row is tagged **VST3** or **AU**, so a plug-in installed in both
+   formats shows twice. **Add...** takes a `.vst3` or `.component` bundle
+   from anywhere, such as a plug-in's own build folder, without installing
+   it, and switches to its tab. AU MIDI effects aren't listed (no audio).
+   A plug-in is loaded asynchronously, as a DAW does, then given a second on
+   the message thread before Edit or Run is enabled: some (Korg's wavestate)
+   finish setting up there, such as checking their licence, and play
+   silence if they're processed straight away.
 2. **Edit patch...** opens the instrument's editor. Tests use the patch as it
    is when you press Run, and restore it afterwards. For the aliasing test
    use a plain patch: one oscillator, filter open, no unison, detune, chorus,
@@ -80,8 +87,12 @@ build/TestRigCli_artefacts/Release/TestRigCli ~/Library/Audio/Plug-Ins/VST3/R2Sy
 
 The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
 `--only aliasing,denormals,nan,response` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--set "Name=0.5"` sets a
-parameter (0-1) first. The app takes `TestRig <plugin.vst3> [--set "Name=0.5"] --export <folder> --quit`
-to run, save the report and quit.
+parameter (0-1) first. `--settle 1` is how long the message loop runs after the
+plug-in loads, before testing (see above). Both the CLI and the app take a
+`.vst3` or a `.component` path, or an Audio Unit identifier as the app's list
+stores it, such as `"AudioUnit:Synths/aumu,NTWS,KORG"`. The app takes
+`TestRig <plugin> [--set "Name=0.5"] --export <folder> --quit` to run, save
+the report and quit.
 
 ## FaultySynth and FaultyFX
 
