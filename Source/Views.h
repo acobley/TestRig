@@ -47,12 +47,14 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent& e) override { mouseDown (e); }
+    bool keyPressed (const juce::KeyPress&) override;   // left/right: previous/next note
 
 private:
     std::shared_ptr<const TestReport> report;
-    juce::ComboBox rateBox;
+    juce::ComboBox rateBox, noteBox;
+    juce::TextButton prevButton { "<" }, nextButton { ">" }, worstButton { "Worst" };
     juce::ToggleButton logFreq { "Log frequency" }, markHarmonics { "Mark harmonics" };
-    juce::Label rateLabel;
+    juce::Label rateLabel, noteBoxLabel;
 
     int rateIndex = 0, selectedNote = -1;   // index into the rate's notes
     juce::Point<float> mouse { -1, -1 };
@@ -67,6 +69,9 @@ private:
     Theme::PlotArea chartPlot() const;
     Theme::PlotArea spectrumPlot() const;
     int noteIndexAtX (float x) const;
+    int worstNoteIndex() const;             // at the current rate; -1 if all silent
+    void fillNoteBox();
+    void selectNote (int index);            // keeps the box, the markers and the spectrum in step
 
     void paintSpectrogram (juce::Graphics&);
     void paintChart (juce::Graphics&);

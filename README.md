@@ -59,9 +59,13 @@ JUCE VST3 MIDI CC patch, universal binary for macOS 11+.
   the harmonics. Columns that look clean in a naive oscillator are notes whose
   period divides the sample rate exactly, so the aliases land on harmonics.
 - **Worst alias spur per note**: one line per sample rate, with the warn and
-  fail lines. Click a note (here or in the spectrogram) to see its spectrum
-  below, with the harmonic positions ticked in green along the top and the
-  non-harmonic peaks dotted in red.
+  fail lines. The spectrum below it is for one note, the worst one to start
+  with: pick another in the **Note** box (**Tone** for an effect), which lists
+  every note with its worst spur, step with **<** / **>** or the left and
+  right arrow keys, go back with **Worst**, or click a note here or in the
+  spectrogram. The spectrum has the harmonic positions ticked in green along
+  the top and the non-harmonic peaks dotted in red. Switching sample rate
+  keeps the same note.
 - **Denormals**: CPU time per block (log scale) and output level per block
   in dBFS, all the way down to the smallest float. The red band is the
   denormal range. Blue is host FTZ off, orange is FTZ on.

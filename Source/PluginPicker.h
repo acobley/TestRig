@@ -29,7 +29,7 @@ public:
     void scan();
     void addFile();
     /** Selects it, switching to the tab it's on. */
-    void select (const juce::String& fileOrIdentifier);
+    void select (const juce::String& fileOrIdentifier, bool refreshIfMissing = true);
 
     void resized() override;
     void paintOverChildren (juce::Graphics&) override;
@@ -56,7 +56,8 @@ private:
     juce::String scanningName, scanningFormat;
     std::unique_ptr<juce::FileChooser> chooser;
 
-    void refresh();
+    void refresh (bool restoreSelection = true);
+    bool quiet = false;   // set while refresh() rebuilds the list
 public:
     /** VST3 or AU, and not an AU MIDI processor (no audio to test). */
     static bool isTestable (const juce::PluginDescription&);

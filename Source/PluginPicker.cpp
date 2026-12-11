@@ -73,8 +73,12 @@ String PluginPicker::formatTag (const PluginDescription& d)
     return d.pluginFormatName == "AudioUnit" ? "AU" : d.pluginFormatName;
 }
 
-void PluginPicker::refresh()
+void PluginPicker::refresh (bool restoreSelection)
 {
+    // rebuilding the list moves rows about: that's not the user choosing a
+    // plug-in, so nothing here may load one
+    const ScopedValueSetter<bool> svs (quiet, true);
+
     const auto previous = list.getSelectedRow() >= 0 && list.getSelectedRow() < shown.size()
                               ? shown[list.getSelectedRow()].fileOrIdentifier : String();
     const auto filter = search.getText().trim();
@@ -91,15 +95,26 @@ void PluginPicker::refresh()
         const int c = a.name.compareIgnoreCase (b.name);
         return c != 0 ? c < 0 : a.pluginFormatName.compare (b.pluginFormatName) > 0;
     });
+    if (! restoreSelection)
+        list.deselectAllRows();
     list.updateContent();
     list.repaint();
 
-    if (previous.isNotEmpty())
-        select (previous);
+    if (restoreSelection && previous.isNotEmpty())
+        select (previous, false);
 }
 
-void PluginPicker::select (const String& id)
+void PluginPicker::select (const String& id, bool refreshIfMissing)
 {
+    // just added (Add, or the command line): the list hears of it
+    // asynchronously, so bring it in now, or a later refresh would put the
+    // old selection back and load that over it
+    if (refreshIfMissing && std::none_of (shown.begin(), shown.end(), [&] (auto& d) { return d.fileOrIdentifier == id; }))
+    {
+        search.setText ({}, false);
+        refresh (false);
+    }
+
     for (auto& d : known.getTypes())
         if (d.fileOrIdentifier == id && d.isInstrument == showEffects && isTestable (d))
         {
@@ -149,7 +164,7 @@ void PluginPicker::paintListBoxItem (int row, Graphics& g, int w, int h, bool se
 
 void PluginPicker::selectedRowsChanged (int row)
 {
-    if (isPositiveAndBelow (row, shown.size()) && onChoose)
+    if (! quiet && isPositiveAndBelow (row, shown.size()) && onChoose)
         onChoose (shown[row]);
 }
 

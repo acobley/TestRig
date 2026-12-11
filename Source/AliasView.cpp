@@ -29,12 +29,87 @@ AliasView::AliasView()
     addAndMakeVisible (rateBox);
     rateBox.addListener (this);
 
+    // which note (an effect: which input tone) the spectrum below shows
+    noteBoxLabel.setText ("Note", dontSendNotification);
+    noteBoxLabel.setColour (Label::textColourId, Theme::inkDim);
+    noteBoxLabel.setJustificationType (Justification::centredRight);
+    addAndMakeVisible (noteBoxLabel);
+    noteBox.setTooltip ("The note whose spectrum is shown below. Left/right arrow keys, or a click on the graphs, change it too.");
+    addAndMakeVisible (noteBox);
+    noteBox.addListener (this);
+
+    prevButton.setTooltip ("Previous note (left arrow)");
+    nextButton.setTooltip ("Next note (right arrow)");
+    worstButton.setTooltip ("Back to the note with the worst aliasing at this rate");
+    prevButton.onClick  = [this] { selectNote (selectedNote - 1); };
+    nextButton.onClick  = [this] { selectNote (selectedNote + 1); };
+    worstButton.onClick = [this] { selectNote (worstNoteIndex()); };
+    for (auto* b : { &prevButton, &nextButton, &worstButton })
+    {
+        b->setWantsKeyboardFocus (false);   // arrow keys stay with the view
+        addAndMakeVisible (b);
+    }
+
     for (auto* b : { &logFreq, &markHarmonics })
     {
         addAndMakeVisible (b);
         b->onClick = [this] { rebuildImage(); repaint(); };
     }
     markHarmonics.setToggleState (false, dontSendNotification);
+    setWantsKeyboardFocus (true);
+}
+
+int AliasView::worstNoteIndex() const
+{
+    int worst = -1;
+    if (auto* rt = rate())
+    {
+        float worstDbc = -1000;
+        for (size_t i = 0; i < rt->notes.size(); ++i)
+            if (! rt->notes[i].silent && rt->notes[i].worstSpurDbc > worstDbc) { worstDbc = rt->notes[i].worstSpurDbc; worst = (int) i; }
+    }
+    return worst;
+}
+
+void AliasView::fillNoteBox()
+{
+    noteBox.clear (dontSendNotification);
+    auto* rt = rate();
+    if (rt == nullptr) return;
+
+    const int worst = worstNoteIndex();
+    for (size_t i = 0; i < rt->notes.size(); ++i)
+    {
+        const auto& n = rt->notes[i];
+        String text = noteLabel (n.note) + "  (" + Theme::formatHz (n.expectedF0) + ")";
+        text << (n.silent ? String ("  silent") : "  " + String (n.worstSpurDbc, 1) + " dBc");
+        if ((int) i == worst) text << "  worst";
+        noteBox.addItem (text, (int) i + 1);
+    }
+}
+
+void AliasView::selectNote (int index)
+{
+    auto* rt = rate();
+    if (rt == nullptr || rt->notes.empty()) return;
+    index = jlimit (0, (int) rt->notes.size() - 1, index);
+
+    noteBox.setSelectedItemIndex (index, dontSendNotification);
+    prevButton.setEnabled (index > 0);
+    nextButton.setEnabled (index < (int) rt->notes.size() - 1);
+    if (index != selectedNote)
+    {
+        selectedNote = index;
+        repaint();
+    }
+}
+
+bool AliasView::keyPressed (const KeyPress& k)
+{
+    if (rate() == nullptr) return false;
+    if (k == KeyPress::leftKey)  { selectNote (selectedNote - 1); return true; }
+    if (k == KeyPress::rightKey) { selectNote (selectedNote + 1); return true; }
+    return false;
 }
 
 void AliasView::setReport (std::shared_ptr<const TestReport> r)
@@ -50,25 +125,44 @@ void AliasView::setReport (std::shared_ptr<const TestReport> r)
     rateBox.setSelectedItemIndex (0, dontSendNotification);
 
     // start on the worst note, which is the one worth looking at
+    noteBoxLabel.setText (report != nullptr && report->isEffect ? "Tone" : "Note", dontSendNotification);
+    fillNoteBox();
     selectedNote = -1;
-    if (auto* rt = rate())
-    {
-        float worstDbc = -1000;
-        for (size_t i = 0; i < rt->notes.size(); ++i)
-            if (! rt->notes[i].silent && rt->notes[i].worstSpurDbc > worstDbc) { worstDbc = rt->notes[i].worstSpurDbc; selectedNote = (int) i; }
-    }
+    selectNote (jmax (0, worstNoteIndex()));
 
-    const bool has = rate() != nullptr;
-    for (Component* c : { (Component*) &rateBox, (Component*) &logFreq, (Component*) &markHarmonics, (Component*) &rateLabel })
+    const bool has = rate() != nullptr && ! rate()->notes.empty();
+    for (Component* c : { (Component*) &rateBox, (Component*) &logFreq, (Component*) &markHarmonics, (Component*) &rateLabel,
+                          (Component*) &noteBoxLabel, (Component*) &noteBox, (Component*) &prevButton, (Component*) &nextButton,
+                          (Component*) &worstButton })
         c->setVisible (has);
 
     rebuildImage();
     repaint();
 }
 
-void AliasView::comboBoxChanged (ComboBox*)
+void AliasView::comboBoxChanged (ComboBox* box)
 {
+    if (box == &noteBox)
+    {
+        selectNote (noteBox.getSelectedItemIndex());
+        return;
+    }
+
+    // a new rate: the same MIDI note if it was tested there, otherwise the worst
+    int midi = -1;
+    if (auto* rt = rate(); rt != nullptr && isPositiveAndBelow (selectedNote, (int) rt->notes.size()))
+        midi = rt->notes[(size_t) selectedNote].note;
+
     rateIndex = jmax (0, rateBox.getSelectedItemIndex());
+    fillNoteBox();
+
+    int index = worstNoteIndex();
+    if (auto* rt = rate())
+        for (size_t i = 0; i < rt->notes.size(); ++i)
+            if (rt->notes[i].note == midi) { index = (int) i; break; }
+
+    selectedNote = -1;
+    selectNote (jmax (0, index));
     rebuildImage();
     repaint();
 }
@@ -90,12 +184,21 @@ double AliasView::maxFreq() const
 void AliasView::resized()
 {
     auto r = getLocalBounds().reduced (16, 10);
+    // Sample rate [box]   Note [box] < > Worst   Log frequency  Mark harmonics
     auto bar = r.removeFromTop (28);
     rateLabel.setBounds (bar.removeFromLeft (82));
-    rateBox.setBounds (bar.removeFromLeft (110).reduced (0, 2));
+    rateBox.setBounds (bar.removeFromLeft (100).reduced (0, 2));
+    noteBoxLabel.setBounds (bar.removeFromLeft (52));
+    bar.removeFromLeft (6);
+    noteBox.setBounds (bar.removeFromLeft (250).reduced (0, 2));
+    bar.removeFromLeft (4);
+    prevButton.setBounds (bar.removeFromLeft (28).reduced (0, 2));
+    nextButton.setBounds (bar.removeFromLeft (28).reduced (0, 2));
+    bar.removeFromLeft (4);
+    worstButton.setBounds (bar.removeFromLeft (58).reduced (0, 2));
     bar.removeFromLeft (20);
-    logFreq.setBounds (bar.removeFromLeft (130));
-    markHarmonics.setBounds (bar.removeFromLeft (150));
+    logFreq.setBounds (bar.removeFromLeft (125));
+    markHarmonics.setBounds (bar.removeFromLeft (145));
 
     r.removeFromTop (6);
     auto rf = r.toFloat();
@@ -377,7 +480,13 @@ void AliasView::paintChart (Graphics& g)
         g.strokePath (path, PathStrokeType ((int) ri == rateIndex ? 2.5f : 1.5f, PathStrokeType::curved, PathStrokeType::rounded));
     }
 
-    Theme::drawLegend (g, titleRow.withTrimmedLeft (titleRow.getWidth() - 260), legend);
+    {
+        // as wide as its entries (drawLegend's spacing), right-aligned
+        g.setFont (Theme::font (12.0f));
+        float w = -18.0f;
+        for (auto& item : legend) w += 19.0f + GlyphArrangement::getStringWidth (g.getCurrentFont(), item.second) + 18.0f;
+        Theme::drawLegend (g, titleRow.withTrimmedLeft (titleRow.getWidth() - w - 6.0f), legend);
+    }
 
     if (selectedNote >= 0 && (size_t) selectedNote < rt->notes.size())
     {
@@ -403,7 +512,7 @@ void AliasView::paintSpectrum (Graphics& g)
                                                  : "Spectrum of " + noteLabel (n.note)) + " at " + String (rt->sampleRate / 1000.0, 1) + " kHz",
                   n.silent ? String ("silent: not judged")
                            : "f0 " + Theme::formatHz (n.measuredF0) + ",  worst spur " + String (n.worstSpurDbc, 1) + " dBc at "
-                             + Theme::formatHz (n.worstSpurHz) + ",  all non-harmonic energy " + String (n.inharmonicDbc, 1) + " dBc.  Click a note above to change.");
+                             + Theme::formatHz (n.worstSpurHz) + ",  all non-harmonic energy " + String (n.inharmonicDbc, 1) + " dBc.");
 
     const auto p = spectrumPlot();
     const auto xt = p.logX ? std::vector<double> { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 40000 }
@@ -501,13 +610,9 @@ void AliasView::mouseExit (const MouseEvent&)
 
 void AliasView::mouseDown (const MouseEvent& e)
 {
+    grabKeyboardFocus();   // so the arrow keys step through the notes
+
     if (spectrogramPlot().r.contains (e.position) || chartPlot().r.contains (e.position))
-    {
-        const int i = noteIndexAtX (e.position.x);
-        if (i >= 0 && i != selectedNote)
-        {
-            selectedNote = i;
-            repaint();
-        }
-    }
+        if (const int i = noteIndexAtX (e.position.x); i >= 0)
+            selectNote (i);
 }
