@@ -10,6 +10,7 @@
     tabs on the right. Owns the loaded plug-in (one at a time) and the run.
 */
 class MainComponent final : public juce::Component,
+                            public juce::ApplicationCommandTarget,
                             private juce::Timer
 {
 public:
@@ -28,8 +29,42 @@ public:
     /** Help > About TestRig: the About box over this window. */
     void showAbout();
 
+    /** Edit > Copy (Cmd/Ctrl+C): the selected text if a text box has some,
+        else the current tab's results as plain text. Edit > Copy Full Report
+        (Cmd/Ctrl+Shift+C): the whole report. The window passes its keys and
+        its menus to these commands. */
+    enum CommandIDs { copyCommand = 0x2001, copyFullReportCommand };
+    juce::ApplicationCommandManager& getCommandManager() { return commands; }
+
+    juce::ApplicationCommandTarget* getNextCommandTarget() override { return nullptr; }
+    void getAllCommands (juce::Array<juce::CommandID>&) override;
+    void getCommandInfo (juce::CommandID, juce::ApplicationCommandInfo&) override;
+    bool perform (const InvocationInfo&) override;
+
+    /** Right-click in a results tab: the copy menu (MainComponent listens to
+        every tab's mouse events). */
+    void mouseDown (const juce::MouseEvent&) override;
+
 private:
     std::unique_ptr<AboutBox> about;
+    juce::ApplicationCommandManager commands;
+
+    /** The Log tab: read-only, selectable text. Cmd/Ctrl+C with nothing
+        selected is left to Edit > Copy, which copies the whole log. */
+    struct LogView final : juce::TextEditor
+    {
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress ('c', juce::ModifierKeys::commandModifier, 0) && getHighlightedRegion().isEmpty())
+                return false;
+            return TextEditor::keyPressed (k);
+        }
+    };
+
+    juce::String currentTabText() const;
+    juce::String currentTabName() const;
+    void showCopyMenu (ReportView&, juce::Point<int>);
+    static void copyToClipboard (const juce::String&);
     class RunThread;
     class EditorWindow;
 
@@ -64,7 +99,7 @@ private:
     ResponseView responseView;
     DistortionView distortionView;
     SettingsView settingsView;
-    juce::TextEditor logView;
+    LogView logView;
 
     std::unique_ptr<RunThread> run;
     std::shared_ptr<const TestReport> lastReport;

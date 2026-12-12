@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "ReportText.h"
 
 using namespace juce;
 
@@ -19,6 +20,7 @@ SettingsView::SettingsView()
     addAndMakeVisible (search);
 
     list.setRowHeight (rowHeight);
+    list.setMultipleSelectionEnabled (true);   // shift/Cmd-click rows, then Copy takes just those
     list.setColour (ListBox::backgroundColourId, Theme::page);
     list.setColour (ListBox::outlineColourId, Theme::outline);
     list.setOutlineThickness (1);
@@ -51,6 +53,7 @@ void SettingsView::refilter()
             shown.push_back (&p);
         }
     }
+    list.deselectAllRows();
     list.updateContent();
     list.repaint();
     repaint();
@@ -79,6 +82,7 @@ void SettingsView::paint (Graphics& g)
     g.fillAll (Theme::page);
     const auto& ps = report->pluginSettings;
     auto r = getLocalBounds().reduced (24, 20);
+    textAreas.clear();
 
     g.setColour (Theme::ink);
     g.setFont (Theme::font (22.0f, true));
@@ -92,6 +96,7 @@ void SettingsView::paint (Graphics& g)
     sub << "  -  every test started from these, and they were put back afterwards";
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (13.5f));
+    noteText (r.withHeight (22).toFloat(), sub);
     g.drawText (sub, r.removeFromTop (22), Justification::centredLeft);
 
     r.removeFromTop (14 + 30);
@@ -136,4 +141,28 @@ void SettingsView::paintListBoxItem (int row, Graphics& g, int width, int height
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (14.0f));
     g.drawText (p.defaultText + (p.changed ? "  (changed)" : ""), r, Justification::centredLeft, true);
+}
+
+String SettingsView::copyText() const
+{
+    if (report == nullptr || report->error.isNotEmpty() || report->pluginSettings.params.empty()) return {};
+    // the rows shown (as filtered), or the selected ones if any are
+    std::vector<const ParamSetting*> rows;
+    const auto sel = list.getSelectedRows();
+    for (int i = 0; i < sel.size(); ++i)
+        if (isPositiveAndBelow (sel[i], (int) shown.size())) rows.push_back (shown[(size_t) sel[i]]);
+    if (rows.empty()) rows = shown;
+    return ReportText::paramTable (rows);
+}
+
+ReportView::TextSpot SettingsView::textAt (Point<int> p) const
+{
+    if (list.isVisible() && list.getBounds().contains (p))
+    {
+        const int row = list.getRowContainingPosition (p.x - list.getX(), p.y - list.getY());
+        if (isPositiveAndBelow (row, (int) shown.size()))
+            return { "Copy row", ReportText::paramTable ({ shown[(size_t) row] }).fromFirstOccurrenceOf ("\n", false, false).trimEnd() };
+        return {};
+    }
+    return ReportView::textAt (p);
 }

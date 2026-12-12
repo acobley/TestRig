@@ -1,7 +1,16 @@
 #include "Views.h"
 #include "DistortionAnalysis.h"
+#include "ReportText.h"
 
 using namespace juce;
+
+ReportView::TextSpot ReportView::textAt (Point<int> p) const
+{
+    for (auto& a : textAreas)
+        if (a.r.contains (p.toFloat()))
+            return { a.label, a.text };
+    return {};
+}
 
 void ReportView::paintEmpty (Graphics& g, const String& what) const
 {
@@ -47,6 +56,7 @@ public:
 
     void mouseUp (const MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu()) return;   // the copy menu (MainComponent)
         for (int i = 0; i < numCards; ++i)
             if (cards[i].contains (e.position) && owner.onOpenTab)
                 owner.onOpenTab (cardTab[i]);
@@ -66,7 +76,19 @@ public:
         return {};
     }
 
-    void reset() { hover = -1; numCards = 0; for (auto& c : cards) c = {}; settingsLine = {}; }
+    void reset() { hover = -1; numCards = 0; for (auto& c : cards) c = {}; settingsLine = {}; spots.clear(); }
+
+    /** The card or line under p, for the right-click menu */
+    ReportView::TextSpot spotAt (Point<float> p) const
+    {
+        for (int i = 0; i < numCards; ++i)
+            if (cards[i].contains (p))
+                return { "Copy card text", tips[i] };
+        for (auto& sp : spots)
+            if (sp.r.contains (p))
+                return { "Copy line", sp.text };
+        return {};
+    }
 
     static constexpr float minCardWidth = 220.0f;   // the Mac's 1360 px window gives 231
 
@@ -77,6 +99,9 @@ private:
     int cardTab[maxCards] {};         // the results tab each card opens
     Rectangle<float> settingsLine;
     String tips[maxCards], settingsTip;
+    struct Spot { Rectangle<float> r; String text; };
+    std::vector<Spot> spots;   // the header's lines, as drawn
+    void spot (bool measuring, Rectangle<float> r, const String& text) { if (! measuring) spots.push_back ({ r, text }); }
     int numCards = 0;
     int hover = -1;
     bool compact = false;   // two across: the cards are wide, so drop the tall fixed blocks and fit the text
@@ -212,6 +237,7 @@ private:
         else
         {
             settingsLine = {};
+            spots.clear();
         }
         auto& g = *gp;
         const bool measuring = scratchG != nullptr;
@@ -221,6 +247,7 @@ private:
     // Header
     g.setColour (Theme::ink);
     g.setFont (Theme::font (24.0f, true));
+    spot (measuring, r.withHeight (32), rp->plugin.name);
     g.drawText (rp->plugin.name, r.removeFromTop (32), Justification::centredLeft);
 
     g.setColour (Theme::inkDim);
@@ -228,7 +255,9 @@ private:
     String sub = String (rp->extInput.used ? "Instrument, tested as an effect" : rp->isEffect ? "Effect" : "Instrument") + "  -  " + rp->plugin.manufacturerName + "  -  " + rp->plugin.pluginFormatName + " " + rp->plugin.version
                + "  -  " + rp->started.toString (true, true) + "  -  " + String (rp->secondsTaken, 1) + " s";
     if (rp->cancelled) sub << "  -  STOPPED before the end: results are partial";
+    spot (measuring, r.withHeight (20), sub);
     g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
+    spot (measuring, r.withHeight (18), rp->plugin.fileOrIdentifier);
     g.drawText (rp->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
 
     if (rp->extInput.used)
@@ -237,6 +266,7 @@ private:
         const auto& e = rp->extInput;
         r.removeFromTop (6);
         auto block = r.removeFromTop (e.profileLabel.isNotEmpty() ? 94.0f : 58.0f);
+        spot (measuring, block, ReportText::extInputText (*rp).trim());
         g.setColour (e.verdict == Verdict::fail ? Theme::critical : e.verdict == Verdict::warn ? Theme::warning : Theme::series[2]);
         g.fillRect (block.removeFromLeft (4.0f));
         block.removeFromLeft (10.0f);
@@ -272,11 +302,13 @@ private:
         g.setColour (hover == 99 ? Theme::ink : Theme::series[0]);
         const float textW = jmin (row.getWidth(), GlyphArrangement::getStringWidth (g.getCurrentFont(), line) + 4.0f);
         if (! measuring) { settingsLine = row.withWidth (textW); settingsTip = line.dropLastCharacters (4); }
+        spot (measuring, row, line.dropLastCharacters (4));
         g.drawText (line, row, Justification::centredLeft, true);
     }
 
     r.removeFromTop (14);
     auto overallRow = r.removeFromTop (40);
+    spot (measuring, overallRow.withWidth (200), "Overall: " + verdictName (rp->overall()));
     g.setColour (Theme::ink);
     g.setFont (Theme::font (16.0f, true));
     g.drawText ("Overall", overallRow.removeFromLeft (80), Justification::centredLeft);
@@ -286,6 +318,7 @@ private:
     {
         // a note about the plug-in, not a verdict: it doesn't change Overall
         auto note = overallRow.withTrimmedLeft (20.0f);
+        spot (measuring, note, "Note: " + rp->stateNote());
         g.setColour (Theme::warning);
         g.fillRect (note.removeFromLeft (4.0f).reduced (0, 2));
         g.setColour (Theme::ink);
@@ -296,6 +329,7 @@ private:
     if (rp->error.isNotEmpty())
     {
         g.setColour (Theme::critical);
+        spot (measuring, r.withHeight (60), rp->error);
         g.drawFittedText (rp->error, r.removeFromTop (60).toNearestInt(), Justification::topLeft, 3);
         return r.getY() + 20.0f;
     }
@@ -454,6 +488,17 @@ void SummaryView::resized()
         h = content->layoutHeight (w);
     }
     content->setSize (w, jmax (getHeight(), h));
+}
+
+String SummaryView::copyText() const
+{
+    return report != nullptr ? ReportText::make (*report) : String();
+}
+
+ReportView::TextSpot SummaryView::textAt (Point<int> p) const
+{
+    if (report == nullptr) return {};
+    return content->spotAt (content->getLocalPoint (this, p).toFloat());
 }
 
 void SummaryView::paint (Graphics& g)

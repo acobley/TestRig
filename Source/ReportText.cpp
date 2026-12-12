@@ -204,4 +204,122 @@ String nanCsv (const TestReport& r)
     return s;
 }
 
+//==============================================================================
+namespace
+{
+    String heading (const String& name, Verdict v, const String& summary)
+    {
+        return name + "  [" + verdictName (v) + "]  " + summary + "\n";
+    }
+
+    String indented (const StringArray& lines)
+    {
+        String s;
+        for (auto& l : lines) s << "    " << l.trimEnd() << "\n";
+        return s;
+    }
+}
+
+String aliasingText (const TestReport& r)
+{
+    const auto& a = r.aliasing;
+    if (a.verdict == Verdict::notRun) return "Aliasing  [" + verdictName (a.verdict) + "]  The aliasing test wasn't run.\n";
+    String s = heading ("Aliasing", a.verdict, a.summary);
+    for (auto& rate : a.rates)
+    {
+        s << "\n" << String (rate.sampleRate / 1000.0, 1) << " kHz\n"
+          << "    Note\tExpected f0 Hz\tMeasured f0 Hz\tPeak dBFS\tWorst spur\tSpur Hz\tInharmonic dBc\n";
+        for (auto& n : rate.notes)
+        {
+            s << "    " << MidiMessage::getMidiNoteName (n.note, true, true, 4) << "\t" << String (n.expectedF0, 2) << "\t";
+            if (n.silent) { s << "silent\n"; continue; }
+            s << String (n.measuredF0, 2) << "\t" << String (n.peakDbfs, 1) << "\t" << n.spurText() << "\t"
+              << (n.belowFloor() ? String() : String (n.worstSpurHz, 1)) << "\t" << String (n.inharmonicDbc, 1) << "\n";
+        }
+    }
+    return s;
+}
+
+String denormalText (const TestReport& r)
+{
+    const auto& d = r.denormals;
+    if (d.verdict == Verdict::notRun) return "Denormals  [" + verdictName (d.verdict) + "]  The denormal test wasn't run.\n";
+    String s = heading ("Denormals", d.verdict, d.summary);
+    s << indented (d.findings) << "\n"
+      << "    " << String (d.sampleRate / 1000.0, 1) << " kHz, " << d.blockSize << "-sample blocks"
+      << (d.cpu.isNotEmpty() ? ", on " + d.cpu : String()) << "\n"
+      << "    Block time before any note:  " << roundToInt (d.silentMicros) << " us\n"
+      << "    Tail block, FTZ off/on:  " << roundToInt (d.tailMicros) << " / " << roundToInt (d.tailMicrosFTZ) << " us\n"
+      << "    Denormal samples in output:  " << String (d.subnormalOutputSamples) << "\n"
+      << "    " << (d.silentAfterSeconds >= 0 ? "Silent " + String (d.silentAfterSeconds - d.noteOffSeconds, 2) + " s after note-off"
+                                              : String ("Never reaches exact silence")) << "\n";
+    return s;
+}
+
+String nanText (const TestReport& r)
+{
+    const auto& n = r.nan;
+    if (n.verdict == Verdict::notRun) return "NaN/Inf  [" + verdictName (n.verdict) + "]  The NaN/Inf test wasn't run.\n";
+    String s = heading ("NaN/Inf", n.verdict, n.summary);
+    s << "    " << String ((double) n.samplesChecked / 1.0e6, 1) << " million samples checked\n";
+    String group;
+    for (auto& c : n.cases)
+    {
+        if (c.group != group) { group = c.group; s << "\n" << group << "\n"; }
+        s << "    " << verdictName (c.verdict) << "\t" << c.name << "\t" << c.detail << "\n";
+    }
+    return s;
+}
+
+String responseText (const TestReport& r)
+{
+    const auto& rs = r.response;
+    if (! r.isEffect || rs.verdict == Verdict::notRun) return "Response  [" + verdictName (rs.verdict) + "]  The response test wasn't run.\n";
+    String s = heading ("Response", rs.verdict, rs.summary);
+    s << indented (rs.findings);
+    for (auto& rr : rs.rates)
+    {
+        s << "    " << String (rr.sampleRate / 1000.0, 1) << " kHz:  reported latency " << rr.reportedLatency << " samples";
+        for (size_t ch = 0; ch < rr.peakOffset.size(); ++ch)
+            s << (ch == 0 ? ", impulse peak " : ", ") << (ch == 0 ? "L " : "R ") << (rr.peakOffset[ch] > 0 ? "+" : "") << rr.peakOffset[ch];
+        s << (rr.silent ? ", silent" : "") << "\n";
+    }
+    return s;
+}
+
+String distortionText (const TestReport& r)
+{
+    const auto& dt = r.distortion;
+    if (dt.verdict == Verdict::notRun) return "Distortion  [" + verdictName (dt.verdict) + "]  The distortion test wasn't run.\n";
+    String s = heading ("Distortion", dt.verdict, dt.summary);
+    s << indented (dt.findings);   // per rate: THD, THD+N, H2..H10, even/odd
+    return s;
+}
+
+String paramTable (const std::vector<const ParamSetting*>& params)
+{
+    String s ("Parameter\tValue\tDefault\tChanged\n");
+    for (auto* p : params)
+        s << p->name << (p->isBypass && ! p->name.containsIgnoreCase ("bypass") ? "  (bypass)" : "")
+          << (p->automatable ? "" : "  (not automatable)") << (p->setForTest ? "  (set by TestRig for the external input)" : "")
+          << "\t" << p->valueText << "\t" << p->defaultText << "\t" << (p->changed ? "yes" : "") << "\n";
+    return s;
+}
+
+String full (const TestReport& r)
+{
+    String s = make (r);
+    if (r.error.isNotEmpty()) return s;
+    s << "\n---- Details ----\n\n" << aliasingText (r) << "\n" << denormalText (r) << "\n" << nanText (r) << "\n";
+    if (r.isEffect) s << responseText (r) << "\n";
+    s << distortionText (r);
+    if (! r.pluginSettings.params.empty())
+    {
+        std::vector<const ParamSetting*> all;
+        for (auto& p : r.pluginSettings.params) all.push_back (&p);
+        s << "\nEvery parameter as tested\n" << paramTable (all);
+    }
+    return s;
+}
+
 }

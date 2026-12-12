@@ -188,6 +188,7 @@ MainComponent::MainComponent()
     // ---- results
     logView.setMultiLine (true);
     logView.setReadOnly (true);
+    logView.setCaretVisible (false);
     logView.setFont (Theme::mono (12.5f));
     logView.setColour (TextEditor::textColourId, Theme::ink);
 
@@ -205,7 +206,13 @@ MainComponent::MainComponent()
 
     summaryView.onOpenTab = [this] (int t) { tabs.setCurrentTabIndex (t); };
     for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &distortionView, &settingsView })
+    {
         v->setReport (nullptr);
+        v->addMouseListener (this, true);   // right-click: the copy menu
+    }
+
+    commands.registerAllCommandsForTarget (this);
+    commands.setFirstCommandTarget (this);
 
     // scan when there's nothing known yet, and once after Audio Units were
     // added (lists saved before then hold only VST3s)
@@ -454,6 +461,7 @@ void MainComponent::saveKnownList()
 
 void MainComponent::updateButtons()
 {
+    commands.commandStatusChanged();   // Edit > Copy Full Report needs a report
     const bool running = run != nullptr;
     const bool anyTest = aliasToggle.getToggleState() || denormalToggle.getToggleState() || nanToggle.getToggleState()
                       || distortionToggle.getToggleState() || (responseToggle.getToggleState() && runsAsEffect());
@@ -832,4 +840,106 @@ void MainComponent::showAbout()
         MessageManager::callAsync ([sp] { if (sp != nullptr) sp->about.reset(); });
     };
     about->showOver (*this);
+}
+
+//==============================================================================
+// Copying: Edit > Copy, Edit > Copy Full Report, and the results tabs' right-click menu
+
+void MainComponent::copyToClipboard (const String& text)
+{
+    if (text.isNotEmpty())
+        SystemClipboard::copyTextToClipboard (text);
+}
+
+String MainComponent::currentTabText() const
+{
+    auto* c = tabs.getCurrentContentComponent();
+    if (c == &logView) return logView.getText();
+    if (auto* v = dynamic_cast<ReportView*> (c)) return v->copyText();
+    return {};
+}
+
+String MainComponent::currentTabName() const
+{
+    return tabs.getCurrentTabName();
+}
+
+void MainComponent::getAllCommands (Array<CommandID>& ids)
+{
+    ids.addArray ({ copyCommand, copyFullReportCommand });
+}
+
+void MainComponent::getCommandInfo (CommandID id, ApplicationCommandInfo& info)
+{
+    if (id == copyCommand)
+    {
+        info.setInfo ("Copy", "Copy the selected text, or the current tab's results as text", "Edit", 0);
+        info.addDefaultKeypress ('c', ModifierKeys::commandModifier);
+    }
+    else if (id == copyFullReportCommand)
+    {
+        info.setInfo ("Copy Full Report", "Copy the whole report as text", "Edit", 0);
+        info.addDefaultKeypress ('c', ModifierKeys::commandModifier | ModifierKeys::shiftModifier);
+        info.setActive (lastReport != nullptr);
+    }
+}
+
+bool MainComponent::perform (const InvocationInfo& info)
+{
+    if (info.commandID == copyCommand)
+    {
+        // a text box with a selection (the log, the parameter search) copies that
+        if (auto* ed = dynamic_cast<TextEditor*> (Component::getCurrentlyFocusedComponent()))
+            if (! ed->getHighlightedRegion().isEmpty())
+            {
+                ed->copy();
+                return true;
+            }
+        copyToClipboard (currentTabText());
+        return true;
+    }
+    if (info.commandID == copyFullReportCommand)
+    {
+        if (lastReport != nullptr)
+            copyToClipboard (ReportText::full (*lastReport));
+        return true;
+    }
+    return false;
+}
+
+void MainComponent::mouseDown (const MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu() || e.eventComponent == this)
+        return;
+    // text boxes have their own menu (Copy, Select All); controls keep their clicks
+    for (auto* c = e.eventComponent; c != nullptr; c = c->getParentComponent())
+    {
+        if (dynamic_cast<TextEditor*> (c) != nullptr || dynamic_cast<ComboBox*> (c) != nullptr || dynamic_cast<Button*> (c) != nullptr)
+            return;
+        if (auto* v = dynamic_cast<ReportView*> (c))
+        {
+            showCopyMenu (*v, e.getEventRelativeTo (v).getPosition());
+            return;
+        }
+    }
+}
+
+void MainComponent::showCopyMenu (ReportView& view, Point<int> p)
+{
+    PopupMenu m;
+    const auto spot = view.textAt (p);
+    if (spot.text.isNotEmpty())
+        m.addItem (spot.label, [t = spot.text] { copyToClipboard (t); });
+
+    if (&view != &summaryView)
+    {
+        const auto tabText = view.copyText();
+        m.addItem ("Copy " + currentTabName() + " tab", tabText.isNotEmpty(), false, [tabText] { copyToClipboard (tabText); });
+    }
+
+    const auto report = lastReport;
+    m.addItem ("Copy summary", report != nullptr, false, [report] { if (report != nullptr) copyToClipboard (ReportText::make (*report)); });
+    m.addItem ("Copy full report", report != nullptr, false, [report] { if (report != nullptr) copyToClipboard (ReportText::full (*report)); });
+
+    m.showMenuAsync (PopupMenu::Options().withMousePosition());
 }

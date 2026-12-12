@@ -11,8 +11,26 @@ class ReportView : public juce::Component
 public:
     virtual void setReport (std::shared_ptr<const TestReport>) = 0;
 
+    /** The tab's results as plain text: what Edit > Copy (Cmd/Ctrl+C) puts on
+        the clipboard. Empty when there is nothing to copy. */
+    virtual juce::String copyText() const = 0;
+
+    /** The drawn line or card under p (this view's coordinates), for the
+        right-click menu's first item: its menu label and its text. */
+    struct TextSpot { juce::String label, text; };
+    virtual TextSpot textAt (juce::Point<int> p) const;
+
 protected:
     void paintEmpty (juce::Graphics&, const juce::String& what) const;
+
+    /** What each drawn line says, and where: paint() clears it and notes each
+        line it draws, so a right-click can copy that line. */
+    struct TextArea { juce::Rectangle<float> r; juce::String label, text; };
+    std::vector<TextArea> textAreas;
+    void noteText (juce::Rectangle<float> r, const juce::String& text, const juce::String& label = "Copy line")
+    {
+        textAreas.push_back ({ r, label, text });
+    }
 };
 
 //==============================================================================
@@ -22,6 +40,8 @@ public:
     SummaryView();
     ~SummaryView() override;
     void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
+    TextSpot textAt (juce::Point<int>) const override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -41,6 +61,7 @@ class AliasView final : public ReportView,
 public:
     AliasView();
     void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -83,6 +104,7 @@ class DenormalView final : public ReportView
 {
 public:
     void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -104,6 +126,8 @@ public:
     NaNView();
     ~NaNView() override;
     void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
+    TextSpot textAt (juce::Point<int>) const override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -121,6 +145,7 @@ class ResponseView final : public ReportView
 public:
     ResponseView();
     void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -153,6 +178,7 @@ class DistortionView final : public ReportView
 public:
     DistortionView();
     void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -179,6 +205,8 @@ class SettingsView final : public ReportView,
 public:
     SettingsView();
     void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
+    TextSpot textAt (juce::Point<int>) const override;
     void paint (juce::Graphics&) override;
     void resized() override;
 

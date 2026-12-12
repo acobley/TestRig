@@ -29,6 +29,20 @@ namespace ReportText
     /** One CSV row per parameter as tested. */
     juce::String settingsCsv (const TestReport&);
 
+    /** One results tab as plain text, for copying: the section's verdict and
+        summary, its findings, then its numbers (more than make() gives). */
+    juce::String aliasingText (const TestReport&);
+    juce::String denormalText (const TestReport&);
+    juce::String nanText (const TestReport&);
+    juce::String responseText (const TestReport&);
+    juce::String distortionText (const TestReport&);
+
+    /** Parameters as a tab-separated table (pastes into a spreadsheet), with a heading row. */
+    juce::String paramTable (const std::vector<const ParamSetting*>&);
+
+    /** Copy Full Report: make(), then every tab's text and every parameter. */
+    juce::String full (const TestReport&);
+
     /** An instrument tested through its audio input: which input, the reach check, any settings TestRig changed. Empty otherwise. */
     juce::String extInputText (const TestReport&);
 }

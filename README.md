@@ -86,6 +86,20 @@ macOS and Windows. On Windows, see [Windows](#windows).
    **Export...** writes PNGs of every tab, `summary.txt`, `aliasing.csv`,
    `nan-cases.csv`, `settings.csv` (and `response.csv` for an effect), the log and the same
    PDF as `report.pdf` into a new folder.
+5. **Copying text** to paste elsewhere:
+   - **Edit > Copy** (Cmd+C on a Mac, Ctrl+C on Windows) copies the current
+     tab's results as plain text: the Summary tab gives the text report
+     (`summary.txt`), the others their section with every number (the
+     aliasing table, every NaN/Inf case, the distortion findings), and the
+     Settings tab the parameters shown (or the rows you selected) as a
+     tab-separated table that pastes into a spreadsheet. In the Log, or the
+     parameter search box, it copies the selected text.
+   - **Edit > Copy Full Report** (Cmd/Ctrl+Shift+C): the text report, then
+     every tab's text and every parameter.
+   - **Right-click** (or Ctrl-click on a Mac) in a results tab: copy the card,
+     line, NaN/Inf case or parameter row under the mouse, that tab, the
+     summary, or the full report.
+   - The **Log** tab is ordinary text: drag to select, Cmd/Ctrl+A for all.
 
 ### Instruments with an audio input (Ext In, side-chain)
 

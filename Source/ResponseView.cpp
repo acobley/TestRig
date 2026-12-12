@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "ReportText.h"
 #include "FreqResponse.h"
 
 using namespace juce;
@@ -219,6 +220,7 @@ void ResponseView::paint (Graphics& g)
 
     g.fillAll (Theme::page);
     auto& res = report->response;
+    textAreas.clear();
 
     // ---- findings
     {
@@ -226,11 +228,13 @@ void ResponseView::paint (Graphics& g)
         // two lines: what went in, then how to read the graphs
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
-        g.drawFittedText ("A " + String (report->settings.sweepSeconds, 1) + " s log sine sweep, 10 Hz to just under Nyquist, at "
-                              + String (roundToInt (report->settings.fxInputDb)) + " dBFS peak.",
-                          r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        const String sweep = "A " + String (report->settings.sweepSeconds, 1) + " s log sine sweep, 10 Hz to just under Nyquist, at "
+                           + String (roundToInt (report->settings.fxInputDb)) + " dBFS peak.";
+        noteText (r.withHeight (22), sweep);
+        g.drawFittedText (sweep, r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (13.0f));
+        noteText (r.withHeight (22), "0 dB and 0 degrees mean straight through. The reported latency is taken out, as a host's delay compensation would.");
         g.drawFittedText ("0 dB and 0 degrees mean straight through. The reported latency is taken out, as a host's delay compensation would.",
                           r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
         r.removeFromTop (4);
@@ -239,6 +243,7 @@ void ResponseView::paint (Graphics& g)
         {
             auto row = r.removeFromTop (20);
             const auto v = lineVerdict (line);
+            noteText (row, v == Verdict::notRun ? line : line.fromFirstOccurrenceOf ("] ", false, false));
             auto icon = row.removeFromLeft (20).reduced (2, 2);
             g.setColour (v == Verdict::notRun ? Theme::raised : Theme::verdictColour (v));
             g.fillRoundedRectangle (icon, 3.0f);
@@ -353,3 +358,8 @@ void ResponseView::paint (Graphics& g)
 
 void ResponseView::mouseMove (const MouseEvent& e) { mouse = e.position; repaint(); }
 void ResponseView::mouseExit (const MouseEvent&)   { mouse = { -1, -1 }; repaint(); }
+
+String ResponseView::copyText() const
+{
+    return report != nullptr ? ReportText::responseText (*report) : String();
+}

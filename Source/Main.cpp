@@ -29,20 +29,30 @@ public:
     void systemRequestedQuit() override                    { quit(); }
 
     //==========================================================================
-    /** The menus: Help > About TestRig. On macOS the app menu has About
-        TestRig too (the Mac convention); on Windows the menu bar is in the
-        window, above the content. */
+    /** The menus: Edit > Copy and Copy Full Report (MainComponent's
+        commands, with their shortcuts), and Help > About TestRig. On macOS
+        the app menu has About TestRig too (the Mac convention); on Windows
+        the menu bar is in the window, above the content. */
     class Menus final : public juce::MenuBarModel
     {
     public:
         std::function<void()> onAbout;
+        juce::ApplicationCommandManager* commands = nullptr;
 
-        juce::StringArray getMenuBarNames() override { return { "Help" }; }
+        juce::StringArray getMenuBarNames() override { return { "Edit", "Help" }; }
 
-        juce::PopupMenu getMenuForIndex (int, const juce::String&) override
+        juce::PopupMenu getMenuForIndex (int index, const juce::String&) override
         {
             juce::PopupMenu m;
-            m.addItem (aboutId, "About TestRig");
+            if (index == 0 && commands != nullptr)
+            {
+                m.addCommandItem (commands, MainComponent::copyCommand);
+                m.addCommandItem (commands, MainComponent::copyFullReportCommand);
+            }
+            else if (index == 1)
+            {
+                m.addItem (aboutId, "About TestRig");
+            }
             return m;
         }
 
@@ -61,11 +71,16 @@ public:
         explicit MainWindow (const juce::String& name)
             : DocumentWindow (name, Theme::page, DocumentWindow::allButtons)
         {
+            auto* content = new MainComponent();
             menus.onAbout = [this]
             {
                 if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
                     mc->showAbout();
             };
+            menus.commands = &content->getCommandManager();
+            menus.setApplicationCommandManagerToWatch (menus.commands);
+            // Cmd/Ctrl+C and Cmd/Ctrl+Shift+C wherever the focus is (or with none)
+            addKeyListener (menus.commands->getKeyMappings());
            #if JUCE_MAC
             juce::PopupMenu appleItems;
             appleItems.addItem (Menus::aboutId, "About TestRig");
@@ -75,7 +90,7 @@ public:
            #endif
 
             setUsingNativeTitleBar (true);
-            setContentOwned (new MainComponent(), true);
+            setContentOwned (content, true);
             setResizable (true, true);
             fitOnScreen();
             setVisible (true);
@@ -117,6 +132,7 @@ public:
 
         ~MainWindow() override
         {
+            removeKeyListener (menus.commands->getKeyMappings());
            #if ! JUCE_MAC
             setMenuBar (nullptr);
            #endif

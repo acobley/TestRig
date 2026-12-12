@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "ReportText.h"
 
 using namespace juce;
 
@@ -11,7 +12,7 @@ public:
     std::shared_ptr<const TestReport> report;
 
     struct Hit { Rectangle<float> r; const NaNCase* c; };
-    std::vector<Hit> hits;
+    std::vector<Hit> hits, listRows;   // the verdict cells; the rows of the grouped list
     Point<float> mouse { -1, -1 };
 
     int layoutHeight (int width)
@@ -33,6 +34,16 @@ public:
     }
 
     void mouseMove (const MouseEvent& e) override { mouse = e.position; repaint(); }
+
+    /** The case under p, for the right-click menu */
+    const NaNCase* caseAt (Point<float> p) const
+    {
+        for (auto* v : { &hits, &listRows })
+            for (auto& h : *v)
+                if (h.r.contains (p))
+                    return h.c;
+        return nullptr;
+    }
     void mouseExit (const MouseEvent&) override   { mouse = { -1, -1 }; repaint(); }
 
 private:
@@ -48,7 +59,7 @@ private:
 
     float paintOrMeasure (Graphics* g, float width)
     {
-        if (g == nullptr) {} else hits.clear();
+        if (g == nullptr) {} else { hits.clear(); listRows.clear(); }
         if (report == nullptr) return 0;
 
         const auto& n = report->nan;
@@ -144,6 +155,7 @@ private:
                 const auto r = Rectangle<float> (left, y + 2, 40, 18);
                 cell (*g, r, c.verdict);
                 hits.push_back ({ r, &c });
+                listRows.push_back ({ Rectangle<float> (left, y, w, 22), &c });
                 g->setColour (Theme::ink);
                 g->setFont (Theme::font (13.0f));
                 g->drawFittedText (c.name, Rectangle<float> (left + 52, y, 330, 22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
@@ -194,9 +206,28 @@ void NaNView::paint (Graphics& g)
     }
 
     g.fillAll (Theme::page);
+    textAreas.clear();
     auto r = getLocalBounds().toFloat().reduced (16, 10).removeFromTop (40);
+    noteText (r, "NaN/Inf  [" + verdictName (report->nan.verdict) + "]  " + report->nan.summary);
     Theme::drawBadge (g, r.removeFromLeft (92).withSizeKeepingCentre (92, 24), report->nan.verdict);
     g.setColour (Theme::ink);
     g.setFont (Theme::font (14.0f));
     g.drawFittedText (report->nan.summary, r.withTrimmedLeft (14).toNearestInt(), Justification::centredLeft, 2);
+}
+
+String NaNView::copyText() const
+{
+    return report != nullptr ? ReportText::nanText (*report) : String();
+}
+
+ReportView::TextSpot NaNView::textAt (Point<int> p) const
+{
+    if (report == nullptr) return {};
+    if (viewport.isVisible() && viewport.getBounds().contains (p))
+    {
+        if (auto* c = content->caseAt (content->getLocalPoint (this, p).toFloat()))
+            return { "Copy case", c->group + " / " + c->name + ": " + verdictName (c->verdict) + (c->detail.isNotEmpty() ? " - " + c->detail : String()) };
+        return {};
+    }
+    return ReportView::textAt (p);
 }

@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "ReportText.h"
 
 using namespace juce;
 
@@ -611,9 +612,15 @@ void AliasView::mouseExit (const MouseEvent&)
 
 void AliasView::mouseDown (const MouseEvent& e)
 {
+    if (e.mods.isPopupMenu()) return;   // the copy menu (MainComponent)
     grabKeyboardFocus();   // so the arrow keys step through the notes
 
     if (spectrogramPlot().r.contains (e.position) || chartPlot().r.contains (e.position))
         if (const int i = noteIndexAtX (e.position.x); i >= 0)
             selectNote (i);
+}
+
+String AliasView::copyText() const
+{
+    return report != nullptr ? ReportText::aliasingText (*report) : String();
 }

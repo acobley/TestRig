@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "ReportText.h"
 
 using namespace juce;
 
@@ -86,6 +87,7 @@ void DenormalView::paint (Graphics& g)
 
     g.fillAll (Theme::page);
     auto& d = report->denormals;
+    textAreas.clear();
 
     // ---- findings
     {
@@ -93,13 +95,16 @@ void DenormalView::paint (Graphics& g)
         auto head = r.removeFromTop (26);
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
-        g.drawText (String (report->isEffect ? "Four sine tones fed in from 1-2 s" : "Chord held 1-2 s") + ", then " + String (roundToInt (report->settings.denormalTailSeconds)) + " s of silence at "
-                    + String (d.sampleRate / 1000.0, 1) + " kHz, " + String (d.blockSize) + "-sample blocks. Run with the host's "
-                    "flush-to-zero off (blue) and on (orange).", head, Justification::centredLeft);
+        const String headText = String (report->isEffect ? "Four sine tones fed in from 1-2 s" : "Chord held 1-2 s") + ", then " + String (roundToInt (report->settings.denormalTailSeconds)) + " s of silence at "
+                              + String (d.sampleRate / 1000.0, 1) + " kHz, " + String (d.blockSize) + "-sample blocks. Run with the host's "
+                                "flush-to-zero off (blue) and on (orange).";
+        noteText (head, headText);
+        g.drawText (headText, head, Justification::centredLeft);
 
         for (auto& line : d.findings)
         {
             auto row = r.removeFromTop (20);
+            noteText (row, line.fromFirstOccurrenceOf ("] ", false, false));
             const auto v = lineVerdict (line);
             auto icon = row.removeFromLeft (20).reduced (2, 2);
             g.setColour (v == Verdict::notRun ? Theme::raised : Theme::verdictColour (v));
@@ -226,3 +231,8 @@ void DenormalView::paint (Graphics& g)
 
 void DenormalView::mouseMove (const MouseEvent& e) { mouse = e.position; repaint(); }
 void DenormalView::mouseExit (const MouseEvent&)   { mouse = { -1, -1 }; repaint(); }
+
+String DenormalView::copyText() const
+{
+    return report != nullptr ? ReportText::denormalText (*report) : String();
+}

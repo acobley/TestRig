@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "ReportText.h"
 #include "DistortionAnalysis.h"
 
 using namespace juce;
@@ -107,6 +108,7 @@ void DistortionView::paint (Graphics& g)
 
     g.fillAll (Theme::page);
     const auto* d = rate();
+    textAreas.clear();
 
     // ---- what went in, how to read it, then the findings
     {
@@ -118,9 +120,11 @@ void DistortionView::paint (Graphics& g)
                 + " dBFS peak, on an odd FFT bin (as The Lab does), left channel."
             : "One held note near " + String (roundToInt (report->settings.distortionHz)) + " Hz, left channel: for an instrument this is the oscillator's own "
                 "harmonic content, information rather than pass/fail.";
+        noteText (r.withHeight (22), in);
         g.drawFittedText (in, r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.75f);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (13.0f));
+        noteText (r.withHeight (22), "dB re fundamental (0 dB). THD counts every harmonic below Nyquist, as The Lab's; a saturator is meant to add them, so this is information, not a verdict.");
         g.drawFittedText ("dB re fundamental (0 dB). THD counts every harmonic below Nyquist, as The Lab's; a saturator is meant to add them, so this is information, not a verdict.",
                           r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.7f);
         r.removeFromTop (4);
@@ -129,6 +133,7 @@ void DistortionView::paint (Graphics& g)
         {
             auto row = r.removeFromTop (20);
             const bool sub = line.startsWith ("    ");
+            noteText (row, line.trim());
             g.setColour (sub ? Theme::inkDim : Theme::ink);
             g.setFont (sub ? Theme::mono (12.5f) : Theme::font (13.0f));
             g.drawFittedText (line.trim(), row.withTrimmedLeft (sub ? 20.0f : 0.0f).toNearestInt(), Justification::centredLeft, 1, 0.65f);
@@ -256,3 +261,8 @@ void DistortionView::paint (Graphics& g)
 
 void DistortionView::mouseMove (const MouseEvent& e) { mouse = e.position; repaint(); }
 void DistortionView::mouseExit (const MouseEvent&)   { mouse = { -1, -1 }; repaint(); }
+
+String DistortionView::copyText() const
+{
+    return report != nullptr ? ReportText::distortionText (*report) : String();
+}
