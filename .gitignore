@@ -9,3 +9,6 @@ installer/.built-from
 *.p8
 *.key
 reports/
+*.pfx
+*.crt
+*.pem

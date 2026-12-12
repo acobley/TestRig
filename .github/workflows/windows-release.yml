@@ -60,6 +60,35 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # Signing uses the SELF-SIGNED certificate WornVinyl uses, kept in two
+      # repository secrets (Settings > Secrets and variables > Actions):
+      # WIN_CERT_PFX_BASE64 and WIN_CERT_PASSWORD. Without them - a fork, or
+      # before they are set - everything still builds, just unsigned.
+      # installer/README.md, Windows signing. Decided by a step, not an
+      # expression, so the answer is in the log (a secret can't be read in if:).
+      - name: Check for signing certificate
+        id: cert
+        shell: bash
+        env:
+          CERT: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          PASS: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          if [ -n "$CERT" ] && [ -n "$PASS" ]; then
+            echo "have=true" >> "$GITHUB_OUTPUT"
+            echo "Signing certificate found (${#CERT} base64 characters): files will be signed."
+          else
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            echo "No signing certificate (WIN_CERT_PFX_BASE64 empty: $([ -z "$CERT" ] && echo yes || echo no);" \
+                 "WIN_CERT_PASSWORD empty: $([ -z "$PASS" ] && echo yes || echo no)): building UNSIGNED."
+          fi
+      - name: Sign
+        if: steps.cert.outputs.have == 'true'
+        shell: pwsh
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: installer/windows/sign.ps1 build/TestRig_artefacts/Release/TestRig.exe build/TestRigCli_artefacts/Release/TestRigCli.exe
+
       - name: Package
         shell: bash
         env:

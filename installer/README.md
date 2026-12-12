@@ -119,3 +119,29 @@ the workflow: the script refuses before doing anything if it doesn't.
 `--no-windows` publishes the Mac `.pkg` only. If the Windows build fails, the
 Mac release is already out; the script prints the log command and how to run
 the workflow again for the same tag.
+
+## Windows signing
+
+The Windows exes are signed the same way as WornVinyl's Windows build, with
+the same **self-signed** certificate (publisher "AE Cobley"):
+`installer/windows/sign.ps1` signs `TestRig.exe` and `TestRigCli.exe`
+(SHA-256, DigiCert timestamp) in both `build.yml` and `windows-release.yml`,
+after the tests and before zipping, when the repository secrets
+`WIN_CERT_PFX_BASE64` and `WIN_CERT_PASSWORD` exist. Without them everything
+builds unsigned; the "Check for signing certificate" step says which in the log.
+
+A self-signed signature shows the files are unchanged since signing, and on a
+PC that has the certificate in *Trusted Root* and *Trusted Publishers* Windows
+names "AE Cobley". Everywhere else it still says "Unknown publisher" and
+SmartScreen still warns. Removing that needs a certificate from a trusted
+authority, or Microsoft's Artifact Signing (formerly Trusted Signing).
+
+The certificate itself is made once and kept out of the repo (`.gitignore`
+blocks `*.pfx *.p12 *.key *.crt *.pem *.cer`); WornVinyl's PORTING-NOTES.md,
+Windows, has the `openssl` commands. Secrets are per repository, so give
+TestRig the same two:
+
+```sh
+base64 -i wv-codesign.pfx | gh secret set WIN_CERT_PFX_BASE64 -R acobley/TestRig
+gh secret set WIN_CERT_PASSWORD -R acobley/TestRig   # the export password, at the prompt
+```

@@ -14,8 +14,10 @@ folder) and run TestRig.exe.
 If Windows has blocked the download, right-click the zip > Properties >
 tick Unblock, then unzip it again.
 
-Windows SmartScreen will warn the first time, because TestRig is not code
-signed on Windows: choose "More info", then "Run anyway".
+Windows SmartScreen will warn the first time: TestRig is signed with a
+self-signed certificate (publisher "AE Cobley"), which proves the files
+haven't changed since they were built but isn't from an authority Windows
+trusts. Choose "More info", then "Run anyway".
 
 Needs 64-bit Windows 10 or 11. No Visual C++ Redistributable is needed.
 
