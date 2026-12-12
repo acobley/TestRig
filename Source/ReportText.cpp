@@ -43,7 +43,7 @@ String make (const TestReport& r)
 
     String rates;
     for (double sr : r.settings.sampleRates) rates << (rates.isEmpty() ? "" : ", ") << sr;
-    s << "Sample rates " << rates << "; block " << r.settings.blockSize << "; notes "
+    s << "Sample rates " << rates << "; block " << r.settings.blockSize << (r.isEffect ? "; tones at notes " : "; notes ")
       << MidiMessage::getMidiNoteName (r.settings.lowNote, true, true, 4) << "-"
       << MidiMessage::getMidiNoteName (r.settings.highNote, true, true, 4) << " every " << r.settings.noteStep
       << (r.isEffect ? "; test tones at " + String (roundToInt (r.settings.fxInputDb)) + " dBFS peak" : String()) << "\n\n";

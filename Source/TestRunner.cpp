@@ -30,6 +30,9 @@ namespace
 
     String hzName (double hz) { return hz >= 1000 ? String (hz / 1000.0, 2) + " kHz" : String (hz, 1) + " Hz"; }
 
+    /** A tone's pitch for status text: "440 Hz", "1.05 kHz". */
+    String toneHz (double hz) { return hz >= 1000 ? String (hz / 1000.0, 2) + " kHz" : String (roundToInt (hz)) + " Hz"; }
+
     /** Restores the thread's FTZ state when it goes out of scope. */
     struct FtzState
     {
@@ -520,7 +523,11 @@ void TestRunner::runAliasing (AliasResult& result)
 
         for (int note : notes)
         {
-            setProgress ((double) done / totalSteps, rateName (sr) + ", " + noteName (note));
+            // an effect gets no MIDI here, only a sine at the note's pitch: say so
+            setProgress ((double) done / totalSteps,
+                         rateName (sr) + ", " + (isEffect ? toneHz (HarmonicAnalysis::noteHz (note)) + " tone (" + noteName (note) + ") at "
+                                                             + String (roundToInt (settings.fxInputDb)) + " dBFS"
+                                                          : noteName (note)));
 
             std::vector<std::vector<float>> captured ((size_t) jmin (2, numOutputs));
             for (auto& c : captured) c.reserve ((size_t) capture);
@@ -535,7 +542,8 @@ void TestRunner::runAliasing (AliasResult& result)
                                              for (size_t ch = 0; ch < captured.size(); ++ch)
                                                  captured[ch].push_back (out[ch][i]);
                                  });
-            noteSighting ("Aliasing sweep, " + noteName (note) + " at " + rateName (sr), tally);
+            const String what = isEffect ? toneHz (HarmonicAnalysis::noteHz (note)) + " tone (" + noteName (note) + ")" : noteName (note);
+            noteSighting ("Aliasing sweep, " + what + " at " + rateName (sr), tally);
 
             double peak = 0;
             for (auto& c : captured)
@@ -554,7 +562,7 @@ void TestRunner::runAliasing (AliasResult& result)
                 auto tt = render (settings.blockSize, t == 0 && ! isEffect ? off : Events{}, settings.blockSize,
                                   [&] (int64, const float* const*, int, int, double) {});
                 blockPeak = tt.peak;
-                noteSighting ("Aliasing sweep, release of " + noteName (note) + " at " + rateName (sr), tt);
+                noteSighting ("Aliasing sweep, " + (isEffect ? "tail after the " + what : "release of " + what) + " at " + rateName (sr), tt);
                 quietBlocks = blockPeak < 1.0e-5 ? quietBlocks + 1 : 0;
             }
             plugin.reset();
@@ -614,7 +622,7 @@ void TestRunner::runAliasing (AliasResult& result)
                    + (isEffect ? "from a " + hzName (worstNote->expectedF0) + " input tone (" + noteName (worstNote->note) + ")"
                                : "on " + noteName (worstNote->note))
                    + " at " + rateName (worstRate) + ". "
-                   + String (overWarn) + " of " + String (sounding) + " note tests above "
+                   + String (overWarn) + " of " + String (sounding) + (isEffect ? " tone tests above " : " note tests above ")
                    + String (roundToInt (settings.aliasWarnDbc)) + " dBc, " + String (overFail) + " above "
                    + String (roundToInt (settings.aliasFailDbc)) + " dBc.";
     log ("Aliasing: " + result.summary);
@@ -963,7 +971,7 @@ void TestRunner::runNaN (NaNResult& result)
         return chordScript (baseRate, 64);
     } });
 
-    specs.push_back ({ "Block size", "A zero-length block mid-note", [=]
+    specs.push_back ({ "Block size", isEffect ? "A zero-length block mid-tone" : "A zero-length block mid-note", [=]
     {
         standard();
         auto t = render ((int64) (0.2 * baseRate), noteOn(), bs);
@@ -1256,7 +1264,8 @@ void TestRunner::runResponse (ResponseResult& result)
 
     for (double sr : settings.sampleRates)
     {
-        setProgress ((double) done++ / (double) settings.sampleRates.size(), rateName (sr));
+        setProgress ((double) done++ / (double) settings.sampleRates.size(),
+                     rateName (sr) + ", log sweep 10 Hz to " + toneHz (0.49 * sr) + " at " + String (roundToInt (settings.fxInputDb)) + " dBFS");
 
         restoreState();
         prepare (sr, settings.blockSize);
