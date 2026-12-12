@@ -3,6 +3,7 @@
 #include "../Source/SampleCheck.h"
 #include "../Source/FreqResponse.h"
 #include "../Source/DistortionAnalysis.h"
+#include "../Source/ExtInput.h"
 #include <iostream>
 #include <limits>
 
@@ -346,6 +347,68 @@ int main()
             std::vector<float> quiet ((size_t) samplesNeeded (16, DistortionAnalysis::frames), 0.0f);
             auto r = DistortionAnalysis::analyse (powerSpectrum ({ quiet }, 44100.0, 16), 1000.0, true);
             check (r.silent, "silence is marked silent");
+        }
+    }
+
+    std::cout << "\nExternal input (instruments with a side-chain, tested as effects)\n";
+    {
+        using ExtInput::BusDesc;
+        check (ExtInput::chooseBus ({}) == -1, "no input buses: none chosen");
+        check (ExtInput::chooseBus ({ { "Ext In", 2, false } }) == 0, "one bus, off by default (Minisonic): chosen");
+        check (ExtInput::chooseBus ({ { "Input", 2, true }, { "Sidechain", 2, false } }) == 1, "main + side-chain: the side-chain");
+        check (ExtInput::chooseBus ({ { "Sidechain In", 2, false }, { "Input", 2, true } }) == 0, "a side-chain named first is still found");
+        check (ExtInput::chooseBus ({ { "Input", 2, true }, { "Input 2", 2, false } }) == 1, "two unnamed buses: bus 1, the usual side-chain slot");
+        check (ExtInput::chooseBus ({ { "Input", 2, true }, { "Key", 0, false } }) == 0, "a bus with no channels isn't chosen");
+        check (ExtInput::looksLikeSidechain ("SC In") && ExtInput::looksLikeSidechain ("Aux Input") && ExtInput::looksLikeSidechain ("External"),
+               "side-chain names: SC, Aux, External");
+        check (! ExtInput::looksLikeSidechain ("Scale") && ! ExtInput::looksLikeSidechain ("Main Input") && ! ExtInput::looksLikeSidechain ("Next"),
+               "not side-chain names: Scale, Main Input, Next");
+
+        juce::PluginDescription d;
+        d.isInstrument = false;
+        check (ExtInput::fromDescription (d) == ExtInput::Known::no, "an effect isn't an ext-in instrument (it's an effect already)");
+        d.isInstrument = true; d.pluginFormatName = "VST3"; d.numInputChannels = 0;
+        check (ExtInput::fromDescription (d) == ExtInput::Known::unknown, "VST3 instrument, no default-active input: must be loaded to know");
+        d.numInputChannels = 2;
+        check (ExtInput::fromDescription (d) == ExtInput::Known::yes, "VST3 instrument with an active input: yes");
+        d.pluginFormatName = "AudioUnit"; d.numInputChannels = 0;
+        check (ExtInput::fromDescription (d) == ExtInput::Known::no, "AU instrument with no input element: no");
+
+        const auto e = ExtInput::decode (ExtInput::encode ({ true, "Ext|In", 2 }));
+        check (e.has_value() && e->hasInput && e->busName == "ExtIn" && e->channels == 2, "cache entry round trip (| dropped from the name)");
+        check (ExtInput::decode ("0").has_value() && ! ExtInput::decode ("0")->hasInput, "cache: no input");
+        check (! ExtInput::decode ("garbage").has_value(), "cache: junk is ignored");
+
+        // the "input reaches the output" judgement
+        using P = ExtInput::ProbeTone;
+        check (! ExtInput::judge ({ { 311, -120, -120 }, { 1370, -160, -160 }, { 4700, -177, -177 } }).reaches,
+               "output the same with and without the input (Minisonic's default patch): doesn't reach");
+        check (ExtInput::judge ({ { 311, -200, -20 }, { 1370, -200, -32 }, { 4700, -200, -54 } }).reaches,
+               "tones come out, silence without them: reaches");
+        check (ExtInput::judge ({ { 311, -200, -130 }, { 1370, -200, -140 }, { 4700, -200, -150 } }).reaches == false,
+               "a rise that's all below -110 dBFS (leakage, dither) doesn't count");
+        const auto lp = ExtInput::judge ({ P { 311, -200, -200 }, P { 1370, -200, -200 }, P { 4700, -90, -40 } });
+        check (lp.reaches && lp.bestIndex == 2 && std::abs (lp.bestHz - 4700) < 1, "a high-pass that only lets the top tone through still reaches");
+        check (! ExtInput::judge ({ { 311, -30, -25 }, { 1370, -40, -36 }, { 4700, -50, -45 } }).reaches,
+               "a synth's own sound that barely moves (+5 dB) isn't the input reaching it");
+
+        // the level meter the judgement reads: a sine's peak in dBFS
+        {
+            const double sr = 44100;
+            std::vector<float> x (22050);
+            for (size_t i = 0; i < x.size(); ++i)
+                x[i] = (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * 1370.0 * (double) i / sr)
+                                + 0.5 * std::sin (juce::MathConstants<double>::twoPi * 440.0 * (double) i / sr));
+            const float at = ExtInput::toneLevelDb (x.data(), (int) x.size(), 1370.0, sr);
+            const float off = ExtInput::toneLevelDb (x.data(), (int) x.size(), 311.0, sr);
+            check (std::abs (at + 6.02f) < 0.2f, "tone level: a 0.5 sine reads -6 dB");
+            check (off < -80.0f, "tone level: nothing at 311 Hz with 440 Hz beside it");
+        }
+
+        for (double f : ExtInput::probeHz())
+        {
+            const double h = f / 440.0;
+            check (std::abs (h - std::round (h)) > 0.05, "probe tone " + juce::String (f) + " Hz is clear of A4's harmonics");
         }
     }
 

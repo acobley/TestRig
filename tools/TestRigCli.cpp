@@ -17,11 +17,24 @@
 //     --thd-level -6          the distortion tone's level, dBFS peak (default: --level)
 //     --program "Name"        choose one of the plug-in's factory programs (presets) by name
 //                             (or number, from 0) before any --set; --program list prints them
-//     --set "Name=0.5"        set a parameter (normalised 0-1) before testing; repeatable
+//     --set "Name=0.5"        set a parameter (normalised 0-1) before testing; repeatable. A value
+//                             that isn't a number is the parameter's text: --set "Patch Filter In 1=EXT IN"
+//     --as-effect             (or --sidechain) an instrument with an audio input (an Ext In or side-chain
+//                             bus): run the effect tests with the test audio fed into that input, a note
+//                             held through every test signal. Checks first that the input reaches the output.
+//     --input-bus 1           which input bus (from 0) to feed; default: the one named like a side-chain,
+//                             else the only one, else bus 1
+//     --gate-note 69          the note held (MIDI number, default 69 = A4); --no-gate holds none
+//     --no-profile            don't apply a known instrument's settings for its input (Minisonic: TestRig
+//                             patches EXT IN into the filter for the run unless EXT IN is patched already)
 //     --csv <folder>          also write aliasing.csv, nan-cases.csv, distortion.csv,
 //                             distortion-spectrum.csv (and response.csv) there
 //     --settle 2              seconds to run the message loop after loading, before testing
 //                             (plug-ins that check a licence or load content asynchronously)
+//
+//   TestRigCli --list [--path <folder>]... [--no-probe]
+//     Instruments with an audio input are tagged [ext in: "<bus>"]: testable with --as-effect. A VST3
+//     instrument whose input is off by default is loaded once to find out (--no-probe skips that).
 //
 // Exit code: 0 pass or warn, 1 fail, 2 couldn't run.
 
@@ -66,19 +79,31 @@ namespace
             return c != 0 ? c < 0 : a.pluginFormatName.compare (b.pluginFormatName) > 0;
         });
 
-        int shown = 0;
+        const bool probe = ! args.contains ("--no-probe");
+        int shown = 0, withInput = 0, unprobed = 0;
         for (auto& d : types)
         {
             if (isMidiEffect (d)) continue;
             const auto format = d.pluginFormatName == "AudioUnit" ? String ("AU") : d.pluginFormatName;
+            String tag;
+            if (d.isInstrument)
+            {
+                std::optional<ExtInput::CacheEntry> e;
+                if (probe || ExtInput::fromDescription (d) != ExtInput::Known::unknown)
+                    e = PluginScan::probeExtInput (formats, d);
+                if (! e.has_value()) ++unprobed;
+                else if (e->hasInput) { tag = "  [ext in: \"" + e->busName + "\"]"; ++withInput; }
+            }
             std::cout << format.paddedRight (' ', 5) << (d.isInstrument ? "instrument  " : "effect      ")
                       << d.name << "  (" << (d.manufacturerName.isEmpty() ? String ("unknown maker") : d.manufacturerName) << ")  "
-                      << d.fileOrIdentifier << "\n";
+                      << d.fileOrIdentifier << tag << "\n";
             ++shown;
         }
 
         std::cout << "\n" << shown << " plug-ins: " << PluginScan::countText (known)
                   << (defaults ? "" : " (only the --path folders, VST3 only)") << "\n"
+                  << withInput << (withInput == 1 ? " instrument has" : " instruments have") << " an audio input (ext in), testable as an effect with --as-effect"
+                  << (unprobed > 0 ? "; " + String (unprobed) + " not checked" + (probe ? " (couldn't be loaded)" : " (--no-probe)") : String()) << "\n"
                   << PluginScan::detailText (result) << "\n";
         return 0;
     }
@@ -105,7 +130,8 @@ int main (int argc, char* argv[])
         std::cerr << "usage: TestRigCli <plugin.vst3|.component|AU id> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
                      "                   [--tail 20] [--only aliasing,denormals,nan,response,distortion] [--sweep 3] [--params 256] [--level -6]\n"
                      "                   [--thd-hz 1000] [--thd-level -6] [--program Name] [--set Name=0.5] [--csv folder] [--settle 2]\n"
-                     "       TestRigCli --list [--path <folder>]...   list the plug-ins found (with --path: VST3s in those folders only)\n"
+                     "                   [--as-effect] [--input-bus 1] [--gate-note 69] [--no-gate] [--no-profile]\n"
+                     "       TestRigCli --list [--path <folder>]... [--no-probe]   list the plug-ins found (with --path: VST3s in those folders only)\n"
                      "       TestRigCli --version\n";
         return 2;
     }
@@ -135,6 +161,11 @@ int main (int argc, char* argv[])
         s.runDistortion = v.contains ("distortion") || v.containsIgnoreCase ("thd");
     }
     if (auto v = value ("--sweep"); v.isNotEmpty())  s.sweepSeconds = jlimit (0.5, 30.0, v.getDoubleValue());
+    s.instrumentAsEffect = args.contains ("--as-effect") || args.contains ("--sidechain");
+    if (auto v = value ("--input-bus"); v.isNotEmpty()) s.extInputBus = jmax (0, v.getIntValue());
+    if (auto v = value ("--gate-note"); v.isNotEmpty()) s.extInputGateNote = jlimit (0, 127, v.getIntValue());
+    s.extInputGate = ! args.contains ("--no-gate");
+    s.extInputProfile = ! args.contains ("--no-profile");
 
     AudioPluginFormatManager formats;
     formats.addDefaultFormats();
@@ -184,6 +215,12 @@ int main (int argc, char* argv[])
         return 2;
     }
 
+    if (s.instrumentAsEffect && ! desc->isInstrument)
+    {
+        std::cerr << desc->name << " is an effect already: --as-effect ignored\n";
+        s.instrumentAsEffect = false;
+    }
+
     if (const double settle = value ("--settle").isNotEmpty() ? value ("--settle").getDoubleValue() : defaultSettleSeconds; settle > 0)
         MessageManager::getInstance()->runDispatchLoopUntil ((int) (settle * 1000));
 
@@ -209,10 +246,17 @@ int main (int argc, char* argv[])
     {
         if (args[i] != "--set") continue;
         const auto name = args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim();
-        const auto val = args[i + 1].fromFirstOccurrenceOf ("=", false, false).getFloatValue();
+        const auto text = args[i + 1].fromFirstOccurrenceOf ("=", false, false).trim();
+        const bool numeric = text.isNotEmpty() && text.containsOnly ("0123456789.-+eE");
         bool matched = false;
         for (auto* p : instance->getParameters())
-            if (p->getName (256).equalsIgnoreCase (name)) { p->setValue (jlimit (0.0f, 1.0f, val)); matched = true; }
+            if (p->getName (256).trim().equalsIgnoreCase (name))
+            {
+                const float v = numeric ? jlimit (0.0f, 1.0f, text.getFloatValue()) : ExtInput::valueForText (*p, text);
+                if (v < 0) { std::cerr << "Parameter " << name << " has no value \"" << text << "\"\n"; return 2; }
+                p->setValue (v);
+                matched = true;
+            }
         if (! matched) { std::cerr << "No parameter called " << name << "\n"; return 2; }
     }
 
@@ -236,7 +280,7 @@ int main (int argc, char* argv[])
     for (int i = 0; i < args.size() - 1; ++i)
         if (args[i] == "--set")
             for (auto* p : instance->getParameters())
-                if (p->getName (256).equalsIgnoreCase (args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim()))
+                if (p->getName (256).trim().equalsIgnoreCase (args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim()))
                     std::cout << "After the run: " << p->getName (256) << " = " << p->getCurrentValueAsText().trim()
                               << " (" << String (p->getValue(), 3) << ")\n";
     std::cout << std::endl;

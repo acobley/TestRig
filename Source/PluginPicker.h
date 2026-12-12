@@ -3,6 +3,7 @@
 #include "Theme.h"
 #include "PluginScan.h"
 #include <atomic>
+#include <map>
 #include <optional>
 
 //==============================================================================
@@ -28,13 +29,24 @@ public:
                   juce::PropertiesFile& settings);
     ~PluginPicker() override;
 
-    std::function<void (const juce::PluginDescription&)> onChoose;
+    /** asEffect: an instrument picked from the Effects tab, where it's
+        listed because it has an audio input (Ext In / side-chain): test it
+        as an effect through that input. */
+    std::function<void (const juce::PluginDescription&, bool asEffect)> onChoose;
     std::function<void()> onListChanged;   // save it
 
     void scan();
     void addFile();
-    /** Selects it, switching to the tab it's on. */
-    void select (const juce::String& fileOrIdentifier, bool refreshIfMissing = true);
+    /** Selects it, switching to the tab it's on (the Effects tab for an
+        instrument with an audio input, if asEffect). */
+    void select (const juce::String& fileOrIdentifier, bool refreshIfMissing = true, bool asEffect = false);
+
+    /** What a loaded instrument showed about its inputs: kept, so the
+        Effects tab lists it from now on if it has one. */
+    void noteExtInput (const juce::PluginDescription&, const ExtInput::CacheEntry&);
+
+    /** The instrument's audio input, if it is known to have one. */
+    std::optional<ExtInput::CacheEntry> extInputOf (const juce::PluginDescription&) const;
 
     void resized() override;
     void paintOverChildren (juce::Graphics&) override;
@@ -64,6 +76,24 @@ private:
     juce::CriticalSection nameLock;
     juce::String scanningName, scanningFormat;
     std::unique_ptr<juce::FileChooser> chooser;
+
+    // Instruments with an audio input (ExtInput). A VST3 instrument whose
+    // input is off by default only shows it when loaded, so the ones not
+    // known yet are loaded once each, in the background (one every few
+    // tenths of a second, not while a test runs), and the answer is kept in
+    // the settings ("extInputs") against the file's date.
+    std::map<juce::String, ExtInput::CacheEntry> extInputs;
+    juce::StringArray probeQueue;           // fileOrIdentifier + "\n" + format name
+    struct ProbeTimer final : juce::Timer
+    {
+        explicit ProbeTimer (PluginPicker& p) : owner (p) {}
+        void timerCallback() override { owner.probeNext(); }
+        PluginPicker& owner;
+    } probeTimer { *this };
+    void loadExtInputs();
+    void saveExtInputs();
+    void queueProbes();
+    void probeNext();
 
     void refresh (bool restoreSelection = true);
     void updateStatus();

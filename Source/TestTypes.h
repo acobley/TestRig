@@ -58,6 +58,15 @@ struct TestSettings
     float distortionDb = -6.0f;
 
     bool runAliasing = true, runDenormals = true, runNaN = true, runResponse = true, runDistortion = true;
+
+    // An instrument with an audio input (an "Ext In" or side-chain bus),
+    // tested as an effect: the effect tests' audio goes into that bus, and a
+    // note is held through every render so its envelope / VCA is open
+    bool instrumentAsEffect = false;
+    int extInputBus = -1;           // -1: ExtInput::chooseBus picks it
+    bool extInputGate = true;       // hold a note through each render
+    int extInputGateNote = 69;      // A4: 0 V on most keyboards' CV, so key tracking leaves the filter where it's set
+    bool extInputProfile = true;    // apply a known instrument's ExtInput::Profile if it needs one
 };
 
 //==============================================================================
@@ -226,6 +235,44 @@ struct DistortionResult
 };
 
 //==============================================================================
+/** An instrument tested through its audio input: which input, how it was
+    driven, and whether the input reached the output at all. */
+struct ExtInputResult
+{
+    bool used = false;
+    int bus = -1;
+    juce::String busName;
+    int channels = 0;
+    int inputBuses = 0;                 // input buses the plug-in has (the others get silence, or are off)
+    bool gate = true;
+    int gateNote = 69;
+    int velocity = 100;
+
+    juce::String profileLabel, profileWhy;   // parameter changes TestRig made for the run (a known instrument)
+    juce::StringArray profileChanges;        // "Patch Filter In 1: OSC1 OUT1 -> EXT IN"
+
+    Verdict verdict = Verdict::notRun;  // pass: it reaches; warn: it reaches but the synth adds sound of its own
+    bool reaches = false;
+    float bestRiseDb = -200.0f;
+    double bestHz = 0;
+    float ownSoundDbfs = -200.0f;       // output peak with the input silent (the note held)
+    float toneOutDbfs = -200.0f;        // output peak with the probe tones in
+    struct Probe { double hz; float silentDb, toneDb; };
+    std::vector<Probe> probes;
+    juce::String summary;
+    juce::StringArray findings;
+
+    /** "the "Ext In" input (bus 1, stereo), holding A4" */
+    juce::String describe() const
+    {
+        const auto chans = channels == 1 ? juce::String ("mono") : channels == 2 ? juce::String ("stereo") : juce::String (channels) + " ch";
+        return "its \"" + busName + "\" input (bus " + juce::String (bus) + ", " + chans + ")"
+             + (gate ? ", holding " + juce::MidiMessage::getMidiNoteName (gateNote, true, true, 4) + " at velocity " + juce::String (velocity) + " through every test signal"
+                     : ", with no note held");
+    }
+};
+
+//==============================================================================
 /** One parameter as the tests ran it. */
 struct ParamSetting
 {
@@ -235,6 +282,7 @@ struct ParamSetting
     bool changed = false;                   // differs from its default
     bool isBypass = false;
     bool automatable = true;                // false: a host can't automate it (it's still a setting)
+    bool setForTest = false;                // TestRig changed it for the run (ExtInput::Profile), and put it back after
 };
 
 /** The plug-in's settings as tested: every parameter, taken once the
@@ -282,6 +330,7 @@ struct TestReport
     NaNResult nan;
     ResponseResult response;
     DistortionResult distortion;
+    ExtInputResult extInput;    // an instrument tested as an effect through its audio input
 
     // Parameters the plug-in's own saved state (its chunk) didn't bring back
     // when TestRig restored it, as "Quality (High -> Low)". TestRig sets these
@@ -303,6 +352,7 @@ struct TestReport
     Verdict overall() const
     {
         // Distortion is information (INFO) unless it couldn't measure (WARN)
-        return worst (worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict), distortion.verdict);
+        return worst (worst (worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict), distortion.verdict),
+                      extInput.used ? extInput.verdict : Verdict::notRun);
     }
 };

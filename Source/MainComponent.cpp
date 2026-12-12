@@ -104,7 +104,7 @@ MainComponent::MainComponent()
 
     const auto pedal = properties.getUserSettings()->getFile().getSiblingFile ("RecentlyCrashedPluginsList");
     picker = std::make_unique<PluginPicker> (formats, known, pedal, *properties.getUserSettings());
-    picker->onChoose = [this] (const PluginDescription& d) { choose (d); };
+    picker->onChoose = [this] (const PluginDescription& d, bool asEffect) { choose (d, asEffect); };
     picker->onListChanged = [this] { saveKnownList(); };
     addAndMakeVisible (*picker);
 
@@ -217,7 +217,9 @@ MainComponent::MainComponent()
 
     const auto last = properties.getUserSettings()->getValue ("lastPlugin");
     if (last.isNotEmpty())
-        MessageManager::callAsync ([sp = SafePointer<MainComponent> (this), last] { if (sp != nullptr) sp->picker->select (last); });
+        MessageManager::callAsync ([sp = SafePointer<MainComponent> (this), last,
+                                    asEffect = properties.getUserSettings()->getBoolValue ("lastPluginAsEffect")]
+                                   { if (sp != nullptr) sp->picker->select (last, true, asEffect); });
 
     updateButtons();
     setSize (1360, 880);
@@ -236,14 +238,28 @@ MainComponent::~MainComponent()
 }
 
 //==============================================================================
-void MainComponent::choose (const PluginDescription& d)
+void MainComponent::choose (const PluginDescription& d, bool asEffect)
 {
-    if (run != nullptr || (d.fileOrIdentifier == description.fileOrIdentifier && d.uniqueId == description.uniqueId
-                           && (instance != nullptr || loading)))
+    if (run != nullptr)
         return;
+    if (d.fileOrIdentifier == description.fileOrIdentifier && d.uniqueId == description.uniqueId && (instance != nullptr || loading))
+    {
+        // the same instrument, picked from the other tab: no reload, just how it's tested
+        if (testAsEffect != (asEffect && d.isInstrument))
+        {
+            testAsEffect = asEffect && d.isInstrument;
+            properties.getUserSettings()->setValue ("lastPluginAsEffect", testAsEffect);
+            if (! loading)
+                statusLabel.setText (kindText() + ", " + String (instance->getParameters().size()) + " parameters. Set it up with Edit Patch, then Run Tests.",
+                                     dontSendNotification);
+            updateButtons();
+        }
+        return;
+    }
 
     unload();
     description = d;
+    testAsEffect = asEffect && d.isInstrument;
     loading = true;
     const int generation = ++loadGeneration;
     statusLabel.setText ("Loading " + d.name + "...", dontSendNotification);
@@ -263,6 +279,21 @@ void MainComponent::choose (const PluginDescription& d)
 void MainComponent::loaded (std::unique_ptr<AudioPluginInstance> created, const String& error)
 {
     instance = std::move (created);
+
+    // what it says about its inputs, for the Effects tab (a VST3 whose
+    // side-chain is off by default only shows it once loaded)
+    if (instance != nullptr && description.isInstrument)
+    {
+        const auto buses = ExtInput::inputBuses (*instance);
+        ExtInput::CacheEntry e;
+        if (const int b = ExtInput::chooseBus (buses); b >= 0)
+            e = { true, buses[(size_t) b].name, buses[(size_t) b].channels };
+        picker->noteExtInput (description, e);
+        // picked to test as an effect before the list knew it had an input
+        // (the command line, a VST3 not yet looked at): show it on the Effects tab now
+        if (testAsEffect && e.hasInput)
+            picker->select (description.fileOrIdentifier, true, true);
+    }
 
     if (instance == nullptr)
     {
@@ -292,14 +323,24 @@ void MainComponent::ready()
 {
     loading = false;
     loadedLabel.setText (description.name + " (" + PluginPicker::formatTag (description) + ") loaded", dontSendNotification);
-    statusLabel.setText (String (description.isInstrument ? "Instrument" : "Effect") + ", " + String (instance->getParameters().size())
+    statusLabel.setText (kindText() + ", " + String (instance->getParameters().size())
                          + " parameters. Set it up with Edit Patch, then Run Tests.",
                          dontSendNotification);
     properties.getUserSettings()->setValue ("lastPlugin", description.fileOrIdentifier);
+    properties.getUserSettings()->setValue ("lastPluginAsEffect", testAsEffect);
     updateButtons();
 
     if (auto f = std::exchange (whenReady, nullptr))
         f();
+}
+
+String MainComponent::kindText() const
+{
+    if (! description.isInstrument) return "Effect";
+    if (! testAsEffect) return "Instrument";
+    const auto e = picker->extInputOf (description);
+    return "Instrument tested as an effect: test audio into its \"" + (e.has_value() && e->busName.isNotEmpty() ? e->busName : String ("audio"))
+         + "\" input, " + MidiMessage::getMidiNoteName (69, true, true, 4) + " held";
 }
 
 void MainComponent::unload()
@@ -355,6 +396,7 @@ TestSettings MainComponent::readSettings() const
     s.runDistortion = distortionToggle.getToggleState();
     s.distortionHz = jmax (20, thdHzBox.getSelectedId());
     s.distortionDb = s.fxInputDb;
+    s.instrumentAsEffect = testAsEffect && description.isInstrument;
     return s;
 }
 
@@ -414,7 +456,7 @@ void MainComponent::updateButtons()
 {
     const bool running = run != nullptr;
     const bool anyTest = aliasToggle.getToggleState() || denormalToggle.getToggleState() || nanToggle.getToggleState()
-                      || distortionToggle.getToggleState() || (responseToggle.getToggleState() && ! description.isInstrument);
+                      || distortionToggle.getToggleState() || (responseToggle.getToggleState() && runsAsEffect());
     bool anyRate = false;
     for (auto* b : rateButtons) anyRate = anyRate || b->getToggleState();
 
@@ -661,11 +703,14 @@ void MainComponent::runFromCommandLine (const StringArray& args)
 
     const PluginDescription* pick = found.isEmpty() ? nullptr : found[0];
     for (auto* d : found) if (d->isInstrument) { pick = d; break; }
+    const bool asEffect = args.contains ("--as-effect") || args.contains ("--sidechain");
 
     if (pick != nullptr)
     {
-        choose (*pick);
-        picker->select (pick->fileOrIdentifier);   // the same plug-in: doesn't start a second load
+        // selecting it loads it (as the tab it lands on says); choose() then
+        // makes sure it's tested as asked, without a second load
+        picker->select (pick->fileOrIdentifier, true, asEffect);
+        choose (*pick, asEffect);
 
         // once it has loaded and settled: --set "Name=0.5" (a parameter,
         // normalised 0-1, as in TestRigCli), then run

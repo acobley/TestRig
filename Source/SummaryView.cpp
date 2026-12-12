@@ -225,11 +225,38 @@ private:
 
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (13.5f));
-    String sub = String (rp->isEffect ? "Effect" : "Instrument") + "  -  " + rp->plugin.manufacturerName + "  -  " + rp->plugin.pluginFormatName + " " + rp->plugin.version
+    String sub = String (rp->extInput.used ? "Instrument, tested as an effect" : rp->isEffect ? "Effect" : "Instrument") + "  -  " + rp->plugin.manufacturerName + "  -  " + rp->plugin.pluginFormatName + " " + rp->plugin.version
                + "  -  " + rp->started.toString (true, true) + "  -  " + String (rp->secondsTaken, 1) + " s";
     if (rp->cancelled) sub << "  -  STOPPED before the end: results are partial";
     g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
     g.drawText (rp->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
+
+    if (rp->extInput.used)
+    {
+        // an instrument tested as an effect: through which input, and whether it got through
+        const auto& e = rp->extInput;
+        r.removeFromTop (6);
+        auto block = r.removeFromTop (e.profileLabel.isNotEmpty() ? 94.0f : 58.0f);
+        g.setColour (e.verdict == Verdict::fail ? Theme::critical : e.verdict == Verdict::warn ? Theme::warning : Theme::series[2]);
+        g.fillRect (block.removeFromLeft (4.0f));
+        block.removeFromLeft (10.0f);
+        g.setColour (Theme::ink);
+        g.setFont (Theme::font (13.5f, true));
+        g.drawFittedText ("Instrument tested as an effect through " + e.describe() + ".",
+                          block.removeFromTop (20).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        g.setFont (Theme::font (13.0f));
+        g.setColour (Theme::inkDim);
+        if (rp->error.isEmpty())
+            g.drawFittedText (e.summary, block.removeFromTop (36).toNearestInt(), Justification::topLeft, 2, 0.85f);
+        else
+            block.removeFromTop (36);
+        if (e.profileLabel.isNotEmpty())
+        {
+            g.setColour (Theme::warning);
+            g.drawFittedText ("Set for the run only, then put back: " + e.profileLabel + " (" + e.profileChanges.joinIntoString ("; ") + ").",
+                              block.removeFromTop (36).toNearestInt(), Justification::topLeft, 2, 0.85f);
+        }
+    }
 
     if (rp->error.isEmpty() && ! rp->pluginSettings.params.empty())
     {

@@ -131,7 +131,7 @@ void SettingsView::paintListBoxItem (int row, Graphics& g, int width, int height
     const int w = r.getWidth();
     g.setColour (Theme::ink);
     g.setFont (Theme::font (14.0f, p.changed));
-    g.drawText (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  (bypass)" : "") + (p.automatable ? "" : "  (not automatable)"), r.removeFromLeft (w * 45 / 100).reduced (0, 0).withTrimmedRight (8), Justification::centredLeft, true);
+    g.drawText (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  (bypass)" : "") + (p.automatable ? "" : "  (not automatable)") + (p.setForTest ? "  (set by TestRig for the external input)" : ""), r.removeFromLeft (w * 45 / 100).reduced (0, 0).withTrimmedRight (8), Justification::centredLeft, true);
     g.drawText (p.valueText, r.removeFromLeft (w * 30 / 100).withTrimmedRight (8), Justification::centredLeft, true);
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (14.0f));

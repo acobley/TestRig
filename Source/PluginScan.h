@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "ExtInput.h"
 #include <functional>
 
 //==============================================================================
@@ -41,6 +42,14 @@ namespace PluginScan
 
     /** "3 instruments, 12 effects": the testable ones (VST3 and AU, not AU MIDI effects). */
     juce::String countText (const juce::KnownPluginList&);
+
+    /** Does this instrument have an audio input (an Ext In or side-chain)?
+        From the description where that can tell (an AU, a VST3 whose input is
+        on by default), else by loading it once (synchronously, on the
+        message thread) and looking at its input buses. nullopt if it
+        couldn't be loaded. */
+    std::optional<ExtInput::CacheEntry> probeExtInput (juce::AudioPluginFormatManager&, const juce::PluginDescription&,
+                                                       juce::String* error = nullptr);
 
     /** The folders searched, the failures and the skipped files, one per line,
         for a tooltip or a terminal. */

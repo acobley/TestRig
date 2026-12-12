@@ -17,7 +17,7 @@ String settingsText (const PluginSettings& ps)
       << "\n";
     for (auto& p : ps.params)
         if (p.changed)
-            s << "    " << p.name << " = " << p.valueText << "  (default " << p.defaultText << ")" << (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  [bypass]" : "") << (p.automatable ? "" : "  [not automatable]") << "\n";
+            s << "    " << p.name << " = " << p.valueText << "  (default " << p.defaultText << ")" << (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  [bypass]" : "") << (p.automatable ? "" : "  [not automatable]") << (p.setForTest ? "  [set by TestRig for the external input]" : "") << "\n";
     if (shown - changed > 0)
         s << "    " << (shown - changed) << (changed > 0 ? " other" : "") << " parameter" << (shown - changed == 1 ? "" : "s") << " at default\n";
     return s;
@@ -26,10 +26,28 @@ String settingsText (const PluginSettings& ps)
 String settingsCsv (const TestReport& r)
 {
     const auto q = [] (const String& t) { return "\"" + t.replace ("\"", "\"\"") + "\""; };
-    String s ("index,name,value_text,normalised,default_normalised,changed,automatable\n");
+    String s ("index,name,value_text,normalised,default_normalised,changed,automatable,set_by_testrig\n");
     for (auto& p : r.pluginSettings.params)
         s << p.index << "," << q (p.name) << "," << q (p.valueText) << "," << String (p.value, 6) << ","
-          << String (p.defaultValue, 6) << "," << (p.changed ? 1 : 0) << "," << (p.automatable ? 1 : 0) << "\n";
+          << String (p.defaultValue, 6) << "," << (p.changed ? 1 : 0) << "," << (p.automatable ? 1 : 0) << "," << (p.setForTest ? 1 : 0) << "\n";
+    return s;
+}
+
+String extInputText (const TestReport& r)
+{
+    const auto& e = r.extInput;
+    if (! e.used) return {};
+    String s;
+    s << "Ext input [" << verdictName (e.verdict) << "]  Instrument tested as an effect through " << e.describe() << ".";
+    if (e.inputBuses > 1) s << " Its other input" << (e.inputBuses > 2 ? "s get" : " gets") << " silence.";
+    s << "\n";
+    if (e.summary.isNotEmpty() && r.error.isEmpty()) s << "    " << e.summary << "\n";
+    for (auto& f : e.findings) s << "    " << f << "\n";
+    if (e.profileLabel.isNotEmpty())
+    {
+        s << "    " << e.profileLabel << " (for the run only; put back afterwards): " << e.profileChanges.joinIntoString ("; ") << "\n"
+          << "    " << e.profileWhy << "\n";
+    }
     return s;
 }
 
@@ -37,7 +55,7 @@ String make (const TestReport& r)
 {
     String s;
     s << "TestRig report: " << r.plugin.name << " " << r.plugin.version << " (" << r.plugin.manufacturerName << ", "
-      << r.plugin.pluginFormatName << (r.isEffect ? " effect" : " instrument") << ")\n"
+      << r.plugin.pluginFormatName << (r.extInput.used ? " instrument, tested as an effect through its audio input" : r.isEffect ? " effect" : " instrument") << ")\n"
       << r.plugin.fileOrIdentifier << "\n"
       << r.started.toString (true, true) << ", took " << String (r.secondsTaken, 1) << " s"
       << (r.cancelled ? "  ** STOPPED before the end **" : "") << "\n";
@@ -50,7 +68,7 @@ String make (const TestReport& r)
       << (r.isEffect ? "; test tones at " + String (roundToInt (r.settings.fxInputDb)) + " dBFS peak" : String()) << "\n\n";
 
     if (r.error.isNotEmpty())
-        return s + "ERROR: " + r.error + "\n";
+        return s + extInputText (r) + (r.extInput.used ? "\n" : "") + "ERROR: " + r.error + "\n";
 
     s << "OVERALL: " << verdictName (r.overall()) << "\n\n";
 
@@ -58,6 +76,9 @@ String make (const TestReport& r)
         s << "NOTE (saved state): " << r.stateNote() << "\n\n";
 
     s << settingsText (r.pluginSettings) << "\n";
+
+    if (r.extInput.used)
+        s << extInputText (r) << "\n";
 
     s << "Aliasing  [" << verdictName (r.aliasing.verdict) << "]  " << r.aliasing.summary << "\n";
     for (auto& rate : r.aliasing.rates)

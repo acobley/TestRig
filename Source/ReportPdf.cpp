@@ -107,6 +107,9 @@ namespace
             bool anyNotAutomatable = false;
             for (auto& p : ps.params) anyNotAutomatable |= ! p.automatable;
             if (anyNotAutomatable) sub << "  * not automatable";
+            bool anySetForTest = false;
+            for (auto& p : ps.params) anySetForTest |= p.setForTest;
+            if (anySetForTest) sub << "  + set by TestRig for the external input, for the run only";
 
             size_t i = 0;
             for (int pg = 0; pg < pages(); ++pg)
@@ -139,7 +142,7 @@ namespace
                         const auto f = p.changed ? PFont::helveticaBold : PFont::helvetica;
                         if (p.changed)   // weight and a bar, not colour alone
                             pdf.fillRect ({ x, y - 7.5f, 2.5f, 9.0f }, Colour (0xff338ced));
-                        pdf.text (x + 6.0f, y, f, size, fit (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? " (bypass)" : "") + (p.automatable ? "" : " *"), f, size, nameW - 6.0f), ink);
+                        pdf.text (x + 6.0f, y, f, size, fit (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? " (bypass)" : "") + (p.automatable ? "" : " *") + (p.setForTest ? " +" : ""), f, size, nameW - 6.0f), ink);
                         pdf.text (x + 6.0f + nameW, y, f, size, fit (p.valueText, f, size, valueW - 6.0f), ink);
                         pdf.text (x + 6.0f + nameW + valueW, y, PFont::helvetica, size, fit (p.defaultText, PFont::helvetica, size, defW), dim);
                     }
@@ -173,7 +176,7 @@ namespace ReportPdf
         pdf.text (margin, margin + 42.0f, PFont::helvetica, 11.0f,
                   r.plugin.manufacturerName + "  -  version " + r.plugin.version + "  -  "
                   + (r.plugin.pluginFormatName == "AudioUnit" ? String ("Audio Unit") : r.plugin.pluginFormatName)
-                  + (r.isEffect ? " effect" : " instrument") + "  -  tested " + r.started.formatted ("%d %b %Y, %H:%M"), dim);
+                  + (r.extInput.used ? " instrument, tested as an effect through its audio input" : r.isEffect ? " effect" : " instrument") + "  -  tested " + r.started.formatted ("%d %b %Y, %H:%M"), dim);
         badge (pdf, margin, margin + 56.0f, r.error.isNotEmpty() ? String ("COULD NOT RUN") : "OVERALL: " + verdictName (r.overall()),
                r.error.isNotEmpty() ? Verdict::fail : r.overall());
         pdf.line (margin, firstTop - 22.0f, W - margin, firstTop - 22.0f, 0.5f, rule);

@@ -65,12 +65,15 @@ PluginPicker::PluginPicker (AudioPluginFormatManager& f, KnownPluginList& k, Fil
     addChildComponent (progressBar);
 
     known.addChangeListener (this);
+    loadExtInputs();
     refresh();
     updateStatus();
+    queueProbes();
 }
 
 PluginPicker::~PluginPicker()
 {
+    probeTimer.stopTimer();
     known.removeChangeListener (this);
     kindTabs.removeChangeListener (tabWatcher.get());
     signalThreadShouldExit();
@@ -101,7 +104,7 @@ void PluginPicker::refresh (bool restoreSelection)
 
     shown.clear();
     for (auto& d : known.getTypes())
-        if (d.isInstrument != showEffects && isTestable (d)
+        if (isTestable (d) && (d.isInstrument != showEffects || (showEffects && extInputOf (d).has_value()))
             && (filter.isEmpty() || d.name.containsIgnoreCase (filter) || d.manufacturerName.containsIgnoreCase (filter)))
             shown.add (d);
 
@@ -120,30 +123,42 @@ void PluginPicker::refresh (bool restoreSelection)
         select (previous, false);
 }
 
-void PluginPicker::select (const String& id, bool refreshIfMissing)
+void PluginPicker::select (const String& id, bool refreshIfMissing, bool asEffect)
 {
+    // which tab it belongs on: an effect's, or an instrument's unless it's
+    // wanted as an effect (and has an input to be one)
+    const auto tabFor = [&] (const PluginDescription& d)
+    {
+        return ! d.isInstrument || (asEffect && extInputOf (d).has_value());
+    };
+    const auto rowHere = [&]
+    {
+        for (int i = 0; i < shown.size(); ++i)
+            if (shown[i].fileOrIdentifier == id && (! refreshIfMissing || tabFor (shown[i]) == showEffects))
+                return i;
+        return -1;
+    };
+
     // just added (Add, or the command line): the list hears of it
     // asynchronously, so bring it in now, or a later refresh would put the
     // old selection back and load that over it
-    if (refreshIfMissing && std::none_of (shown.begin(), shown.end(), [&] (auto& d) { return d.fileOrIdentifier == id; }))
+    if (refreshIfMissing && rowHere() < 0)
     {
         search.setText ({}, false);
         refresh (false);
     }
 
-    for (auto& d : known.getTypes())
-        if (d.fileOrIdentifier == id && d.isInstrument == showEffects && isTestable (d))
-        {
-            kindTabs.setCurrentTabIndex (d.isInstrument ? 0 : 1);   // refreshes, synchronously
-            break;
-        }
+    if (refreshIfMissing)
+        for (auto& d : known.getTypes())
+            if (d.fileOrIdentifier == id && isTestable (d))
+            {
+                if (tabFor (d) != showEffects)
+                    kindTabs.setCurrentTabIndex (tabFor (d) ? 1 : 0);   // refreshes, synchronously
+                break;
+            }
 
-    for (int i = 0; i < shown.size(); ++i)
-        if (shown[i].fileOrIdentifier == id)
-        {
-            list.selectRow (i, false, true);
-            return;
-        }
+    if (const int i = rowHere(); i >= 0)
+        list.selectRow (i, false, true);
 }
 
 void PluginPicker::paintListBoxItem (int row, Graphics& g, int w, int h, bool selected)
@@ -167,13 +182,30 @@ void PluginPicker::paintListBoxItem (int row, Graphics& g, int w, int h, bool se
     g.setColour (Theme::inkDim);
     g.drawText (tag, tagBox, Justification::centred);
 
+    // an instrument on the Effects tab: tested through its audio input
+    float extraW = 0;
+    if (showEffects && d.isInstrument)
+    {
+        const String kind = String ("Instrument ") + String::fromUTF8 ("\xc2\xb7") + " ext in";
+        extraW = GlyphArrangement::getStringWidth (g.getCurrentFont(), kind) + 12.0f;
+        const auto box = Rectangle<float> (tagBox.getX() - extraW - 6.0f, 6.0f, extraW, 16.0f);
+        g.setColour (Theme::series[2].withAlpha (0.25f));
+        g.fillRoundedRectangle (box, 3.0f);
+        g.setColour (Theme::ink);
+        g.drawText (kind, box, Justification::centred);
+        extraW += 6.0f;
+    }
+
     g.setColour (Theme::ink);
     g.setFont (Theme::font (14.0f, true));
-    g.drawText (d.name, 10, 4, w - 26 - (int) tagW, 18, Justification::centredLeft);
+    g.drawText (d.name, 10, 4, w - 26 - (int) tagW - (int) extraW, 18, Justification::centredLeft);
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (12.0f));
-    const String where = d.pluginFormatName == "AudioUnit" ? d.category
-                                                           : File (d.fileOrIdentifier).getParentDirectory().getFileName();
+    String where = d.pluginFormatName == "AudioUnit" ? d.category
+                                                     : File (d.fileOrIdentifier).getParentDirectory().getFileName();
+    if (showEffects && d.isInstrument)
+        if (const auto e = extInputOf (d); e.has_value())
+            where = "input \"" + (e->busName.isNotEmpty() ? e->busName : String ("audio in")) + "\", note held";
     g.drawText (d.manufacturerName + "  " + d.version + (where.isNotEmpty() ? "  -  " + where : String()),
                 10, 21, w - 16, 15, Justification::centredLeft);
 }
@@ -181,7 +213,7 @@ void PluginPicker::paintListBoxItem (int row, Graphics& g, int w, int h, bool se
 void PluginPicker::selectedRowsChanged (int row)
 {
     if (! quiet && isPositiveAndBelow (row, shown.size()) && onChoose)
-        onChoose (shown[row]);
+        onChoose (shown[row], showEffects && shown[row].isInstrument);
 }
 
 //==============================================================================
@@ -249,7 +281,109 @@ void PluginPicker::timerCallback()
     addButton.setEnabled (true);
     refresh();
     updateStatus();
+    queueProbes();
     if (onListChanged) onListChanged();
+}
+
+//==============================================================================
+std::optional<ExtInput::CacheEntry> PluginPicker::extInputOf (const PluginDescription& d) const
+{
+    switch (ExtInput::fromDescription (d))
+    {
+        case ExtInput::Known::no: return std::nullopt;
+        case ExtInput::Known::yes:
+        {
+            // the bus name, if a load found it
+            if (auto it = extInputs.find (ExtInput::cacheKey (d)); it != extInputs.end() && it->second.hasInput)
+                return it->second;
+            ExtInput::CacheEntry e;
+            e.hasInput = true;
+            e.channels = d.numInputChannels;
+            return e;
+        }
+        case ExtInput::Known::unknown: break;
+    }
+    if (auto it = extInputs.find (ExtInput::cacheKey (d)); it != extInputs.end() && it->second.hasInput)
+        return it->second;
+    return std::nullopt;
+}
+
+void PluginPicker::noteExtInput (const PluginDescription& d, const ExtInput::CacheEntry& e)
+{
+    const auto key = ExtInput::cacheKey (d);
+    auto it = extInputs.find (key);
+    const bool changed = it == extInputs.end() || it->second.hasInput != e.hasInput || it->second.busName != e.busName;
+    extInputs[key] = e;
+    if (! changed) return;
+    saveExtInputs();
+    if (showEffects) refresh();
+}
+
+void PluginPicker::loadExtInputs()
+{
+    extInputs.clear();
+    for (auto& line : StringArray::fromLines (settings.getValue ("extInputs")))
+        if (auto e = ExtInput::decode (line.fromFirstOccurrenceOf ("\t", false, false)); e.has_value() && line.containsChar ('\t'))
+            extInputs[line.upToFirstOccurrenceOf ("\t", false, false)] = *e;
+
+    // a probe that never came back crashed the app: don't try that one again
+    const auto crashed = settings.getValue ("extInputProbing");
+    if (crashed.isNotEmpty())
+    {
+        extInputs[crashed] = {};
+        settings.removeValue ("extInputProbing");
+        saveExtInputs();
+    }
+}
+
+void PluginPicker::saveExtInputs()
+{
+    StringArray lines;
+    for (auto& [key, e] : extInputs)
+        lines.add (key + "\t" + ExtInput::encode (e));
+    settings.setValue ("extInputs", lines.joinIntoString ("\n"));
+    settings.saveIfNeeded();
+}
+
+void PluginPicker::queueProbes()
+{
+    probeQueue.clear();
+    for (auto& d : known.getTypes())
+        if (isTestable (d) && ExtInput::fromDescription (d) == ExtInput::Known::unknown
+            && extInputs.find (ExtInput::cacheKey (d)) == extInputs.end())
+            probeQueue.add (d.fileOrIdentifier + "\n" + d.pluginFormatName);
+    if (! probeQueue.isEmpty())
+        probeTimer.startTimer (400);
+}
+
+void PluginPicker::probeNext()
+{
+    // not while scanning or testing (the picker is disabled during a run)
+    if (scanning || ! isEnabled())
+        return;
+    if (probeQueue.isEmpty())
+    {
+        probeTimer.stopTimer();
+        return;
+    }
+
+    const auto item = probeQueue[0];
+    probeQueue.remove (0);
+    const auto id = item.upToFirstOccurrenceOf ("\n", false, false);
+    const auto format = item.fromFirstOccurrenceOf ("\n", false, false);
+    for (auto& d : known.getTypes())
+        if (d.fileOrIdentifier == id && d.pluginFormatName == format)
+        {
+            const auto key = ExtInput::cacheKey (d);
+            if (extInputs.find (key) != extInputs.end()) break;
+            settings.setValue ("extInputProbing", key);
+            settings.saveIfNeeded();
+            const auto e = PluginScan::probeExtInput (formats, d);
+            settings.removeValue ("extInputProbing");
+            noteExtInput (d, e.value_or (ExtInput::CacheEntry {}));
+            settings.saveIfNeeded();
+            break;
+        }
 }
 
 void PluginPicker::updateStatus()

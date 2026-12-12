@@ -75,6 +75,32 @@ namespace PluginScan
              + String (fx) + (fx == 1 ? " effect" : " effects");
     }
 
+    std::optional<ExtInput::CacheEntry> probeExtInput (AudioPluginFormatManager& formats, const PluginDescription& d, String* error)
+    {
+        const auto known = ExtInput::fromDescription (d);
+        if (known == ExtInput::Known::no)
+            return ExtInput::CacheEntry {};
+
+        String e;
+        auto instance = formats.createPluginInstance (d, 44100.0, 512, e);
+        if (instance == nullptr)
+        {
+            if (error != nullptr) *error = e;
+            return std::nullopt;
+        }
+
+        const auto buses = ExtInput::inputBuses (*instance);
+        const int bus = ExtInput::chooseBus (buses);
+        ExtInput::CacheEntry entry;
+        if (bus >= 0)
+        {
+            entry.hasInput = true;
+            entry.busName = buses[(size_t) bus].name;
+            entry.channels = buses[(size_t) bus].channels;
+        }
+        return entry;
+    }
+
     String detailText (const Result& r)
     {
         String s;

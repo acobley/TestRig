@@ -2,6 +2,7 @@
 #include "HarmonicAnalysis.h"
 #include "FreqResponse.h"
 #include "DistortionAnalysis.h"
+#include "ExtInput.h"
 #include <algorithm>
 #include <random>
 
@@ -72,9 +73,16 @@ TestRunner::TestRunner (AudioPluginInstance& p, TestSettings s, ProgressFn pf, L
     if (! log) log = [] (const String&) {};
 }
 
-bool TestRunner::setUpBuses (String& error)
+static constexpr float paramTolerance = 1.0e-4f;
+
+bool TestRunner::setUpBuses (String& error, TestReport& report)
 {
     isEffect = ! plugin.getPluginDescription().isInstrument;
+    if (! isEffect && settings.instrumentAsEffect)
+    {
+        isEffect = extIn = true;
+        return setUpExtInput (error, report.extInput);
+    }
 
     // An instrument gets no audio in: main output stereo, every input bus off.
     // An effect: main input and output stereo, side-chains off. If the
@@ -123,6 +131,249 @@ bool TestRunner::setUpBuses (String& error)
     return true;
 }
 
+/** An instrument as an effect: its external input on (stereo, or mono if
+    it won't take stereo), any other input left as it comes (it gets silence)
+    or, failing that, off; the main output stereo, the other outputs off. */
+bool TestRunner::setUpExtInput (String& error, ExtInputResult& r)
+{
+    const auto buses = ExtInput::inputBuses (plugin);
+    r.used = true;
+    r.inputBuses = (int) buses.size();
+    r.gate = settings.extInputGate;
+    r.gateNote = settings.extInputGateNote;
+    r.velocity = settings.velocity;
+
+    const int bus = settings.extInputBus >= 0 ? settings.extInputBus : ExtInput::chooseBus (buses);
+    if (bus < 0 || bus >= (int) buses.size())
+    {
+        error = buses.empty() ? String ("This instrument has no audio input, so it can't be tested as an effect.")
+                              : "It has no input bus " + String (bus) + " (it has " + String ((int) buses.size()) + ", numbered from 0).";
+        return false;
+    }
+    r.bus = bus;
+    r.busName = buses[(size_t) bus].name;
+
+    auto base = plugin.getBusesLayout();
+    if (! base.outputBuses.isEmpty())
+        base.outputBuses.getReference (0) = AudioChannelSet::stereo();
+    for (int i = 1; i < base.outputBuses.size(); ++i)
+        base.outputBuses.getReference (i) = AudioChannelSet::disabled();
+
+    bool ok = false;
+    for (auto set : { AudioChannelSet::stereo(), AudioChannelSet::mono() })
+        for (bool keepOthers : { true, false })
+        {
+            if (ok) break;
+            auto l = base;
+            for (int i = 0; i < l.inputBuses.size(); ++i)
+                if (i == bus) l.inputBuses.getReference (i) = set;
+                else if (! keepOthers) l.inputBuses.getReference (i) = AudioChannelSet::disabled();
+            ok = plugin.setBusesLayout (l);
+        }
+
+    numInputs = plugin.getChannelCountOfBus (true, bus);
+    if (! ok || numInputs <= 0)
+    {
+        error = "Couldn't switch on its \"" + r.busName + "\" input (bus " + String (bus) + "): the plug-in refused every layout "
+                "TestRig tried (that input stereo or mono, the main output stereo).";
+        return false;
+    }
+    inputOffset = plugin.getChannelIndexInProcessBlockBuffer (true, bus, 0);
+    r.channels = numInputs;
+    gateNote = settings.extInputGate ? jlimit (0, 127, settings.extInputGateNote) : -1;
+
+    numOutputs = plugin.getMainBusNumOutputChannels();
+    if (numOutputs <= 0)
+        numOutputs = plugin.getTotalNumOutputChannels();
+    numChannels = jmax (plugin.getTotalNumInputChannels(), plugin.getTotalNumOutputChannels());
+    if (numOutputs <= 0)
+    {
+        error = "The plug-in has no audio outputs.";
+        return false;
+    }
+
+    log ("Instrument tested as an effect through " + r.describe() + ". Buses: " + String (plugin.getTotalNumInputChannels()) + " in ("
+         + String ((int) buses.size()) + (buses.size() == 1 ? " bus" : " buses") + "), " + String (plugin.getTotalNumOutputChannels())
+         + " out; feeding test audio at " + String (roundToInt (settings.fxInputDb)) + " dBFS peak into channels "
+         + String (inputOffset + 1) + "-" + String (inputOffset + numInputs) + " of the process buffer"
+         + (buses.size() > 1 ? ", silence into the other inputs" : String()));
+    return true;
+}
+
+/** A known instrument whose external input is heard only once some of its
+    settings change (Minisonic: EXT IN must be patched): change them for the
+    run, after keeping the user's own state to put back at the very end. */
+void TestRunner::applyProfile (ExtInputResult& r)
+{
+    if (! settings.extInputProfile)
+        return;
+    const auto prof = ExtInput::profileFor (plugin);
+    if (! prof.has_value())
+        return;
+
+    flushParameters();
+    plugin.getStateInformation (userState);
+    userValues.clear();
+    for (auto* p : plugin.getParameters())
+        userValues.push_back (p->getValue());
+
+    auto& params = plugin.getParameters();
+    for (auto& c : prof->changes)
+        for (int i = 0; i < params.size(); ++i)
+        {
+            auto* p = params[i];
+            if (! p->getName (256).trim().equalsIgnoreCase (c.name)) continue;
+            const float v = c.text.isEmpty() ? 0.0f : ExtInput::valueForText (*p, c.text);
+            if (v < 0)
+            {
+                log ("  (" + prof->label + ": " + c.name + " has no value \"" + c.text + "\"; left as it is)");
+                break;
+            }
+            const auto before = p->getCurrentValueAsText().trim();
+            if (std::abs (p->getValue() - v) > paramTolerance)
+            {
+                p->setValue (v);
+                r.profileChanges.add (c.name + ": " + before + " -> " + p->getCurrentValueAsText().trim());
+                profileParams.push_back (i);
+            }
+            break;
+        }
+
+    if (r.profileChanges.isEmpty())
+        return;
+
+    profileApplied = true;
+    r.profileLabel = prof->label;
+    r.profileWhy = prof->why;
+    log (prof->label + " (for this run only; your settings are put back afterwards): " + r.profileChanges.joinIntoString ("; "));
+}
+
+void TestRunner::putBackUserState()
+{
+    if (! profileApplied)
+        return;
+    if (userState.getSize() > 0)
+        plugin.setStateInformation (userState.getData(), (int) userState.getSize());
+    auto& params = plugin.getParameters();
+    for (int i = 0; i < params.size() && i < (int) userValues.size(); ++i)
+        if (std::abs (params[i]->getValue() - userValues[(size_t) i]) > paramTolerance)
+            params[i]->setValue (userValues[(size_t) i]);
+    flushParameters();
+}
+
+/** Two short renders with the note held, the input silent and then three
+    probe tones in it: does anything of the tones come out? Without this an
+    input that goes nowhere would "pass" every test on the synth's silence. */
+bool TestRunner::checkExtInput (ExtInputResult& r)
+{
+    const double sr = settings.sampleRates.empty() ? 44100.0 : settings.sampleRates.front();
+    const int bs = settings.blockSize;
+    const auto hz = ExtInput::probeHz();
+
+    const auto measure = [&] (const Script& script, std::vector<std::vector<float>>& keep, float& peak, const String& what)
+    {
+        restoreState();
+        prepare (sr, bs);
+        plugin.reset();
+        const int64 settle = (int64) (0.3 * sr) + jmax (0, plugin.getLatencySamples());
+        const int64 capture = (int64) (0.5 * sr);
+        keep.assign ((size_t) jmin (2, numOutputs), {});
+        peak = 0;
+        auto tally = render (settle + capture, script, bs, [&] (int64 pos, const float* const* out, int, int n, double)
+        {
+            for (size_t ch = 0; ch < keep.size(); ++ch)
+                for (int i = 0; i < n; ++i)
+                    if (pos + i >= settle)
+                    {
+                        const float x = out[ch][i];
+                        const float v = SampleCheck::classify (x) == SampleCheck::Kind::normal ? x : 0.0f;
+                        keep[ch].push_back (v);
+                        peak = jmax (peak, std::abs (v));
+                    }
+        });
+        noteSighting ("External input check, " + what + " at " + rateName (sr), tally);
+        render (bs, Events{}, bs);
+        plugin.reset();
+    };
+
+    std::vector<std::vector<float>> silent, toned;
+    float silentPeak = 0, tonePeak = 0;
+    measure (Script{}, silent, silentPeak, "input silent");
+    const int64 forever = (int64) (10.0 * sr);
+    measure (Script { {}, tones (hz, Decibels::decibelsToGain (settings.fxInputDb), 0, forever) }, toned, tonePeak, "probe tones in");
+
+    std::vector<ExtInput::ProbeTone> probes;
+    for (double f : hz)
+    {
+        ExtInput::ProbeTone t;
+        t.hz = f;
+        for (size_t ch = 0; ch < silent.size(); ++ch)
+        {
+            t.silentDb = jmax (t.silentDb, ExtInput::toneLevelDb (silent[ch].data(), (int) silent[ch].size(), f, sr));
+            t.toneDb = jmax (t.toneDb, ExtInput::toneLevelDb (toned[ch].data(), (int) toned[ch].size(), f, sr));
+        }
+        probes.push_back (t);
+        r.probes.push_back ({ t.hz, t.silentDb, t.toneDb });
+    }
+    const auto j = ExtInput::judge (probes);
+    r.reaches = j.reaches;
+    r.bestRiseDb = j.bestRiseDb;
+    r.bestHz = j.bestHz;
+    r.ownSoundDbfs = toDb (silentPeak);
+    r.toneOutDbfs = toDb (tonePeak);
+
+    StringArray levels;
+    for (auto& p : probes)
+        levels.add (toneHz (p.hz) + " " + (p.toneDb <= -199.0f ? String ("nothing") : String (p.toneDb, 1) + " dBFS")
+                    + " (" + (p.silentDb <= -199.0f ? String ("nothing") : String (p.silentDb, 1)) + " silent)");
+    const auto levelText = "Probe tones out: " + levels.joinIntoString (", ") + ".";
+    log ("External input check at " + rateName (sr) + ": " + levelText + " Output peak " + dbString (tonePeak)
+         + " with the tones, " + dbString (silentPeak) + " with the input silent.");
+
+    if (! r.reaches)
+    {
+        r.verdict = Verdict::fail;
+        const String held = r.gate ? "TestRig held " + noteName (r.gateNote) + " throughout. " : String ("No note was held (--no-gate). ");
+        String check;
+        if (! r.gate)
+            check = "An instrument's amp (its VCA or envelope) usually stays shut without a note: run again with the note held.";
+        else if (profileApplied)
+            check = "TestRig patched it for the run (" + r.profileChanges.joinIntoString ("; ") + ") and it still didn't come through: "
+                    "check EXT IN LEVEL isn't at Off, and that FILTER and ES/VCA1 reach the output (Patch Pan 1, Output Level).";
+        else if (ExtInput::profileFor (plugin).has_value() || plugin.getName().containsIgnoreCase ("Minisonic"))
+            check = "Check the patch: EXT IN has to be patched into something that reaches the output (FILTER IN1, say), and EXT IN LEVEL not at Off.";
+        else
+            check = "Check the instrument's own settings: an input or Ext In level turned up in its mixer, the input routed into the filter "
+                    "(some synths have a switch or a patch point for it), and a patch whose filter and amp are open. "
+                    + String (r.gate ? "If it passes its input only with no note held, run again without the held note." : "If it needs a note to open its amp, run again with the held note.");
+        r.summary = "The external input isn't reaching the output: three tones fed into its \"" + r.busName + "\" input made no difference to what came out (best " + String (r.bestRiseDb, 1) + " dB at " + toneHz (r.bestHz) + ", needs +20 dB). "
+                  + held + check;
+        r.findings.add ("[fail] " + levelText);
+        return false;
+    }
+
+    r.findings.add ("[pass] " + levelText);
+    if (r.ownSoundDbfs > -60.0f && r.ownSoundDbfs > r.toneOutDbfs - 30.0f)
+    {
+        r.verdict = Verdict::warn;
+        r.summary = "The external input reaches the output (" + String (jmin (200.0f, r.bestRiseDb), 0) + " dB up at " + toneHz (r.bestHz) + "), but with the input silent "
+                    "it still makes sound of its own (peak " + String (r.ownSoundDbfs, 1) + " dBFS, with the note held): an oscillator or noise "
+                    "still in the mix. The tests will count that too, as aliasing, distortion or a bumpy response. Turn it down so only the external "
+                    "input is heard.";
+        r.findings.add ("[warn] Own sound with the input silent: peak " + String (r.ownSoundDbfs, 1) + " dBFS.");
+    }
+    else
+    {
+        r.verdict = Verdict::pass;
+        const auto& best = probes[(size_t) jmax (0, j.bestIndex)];
+        r.summary = "The external input reaches the output: the " + toneHz (r.bestHz) + " probe tone came out at " + String (best.toneDb, 1) + " dBFS"
+                    + (best.silentDb <= -199.0f ? String (", with nothing there with the input silent")
+                                                : ", " + String (r.bestRiseDb, 0) + " dB over the input-silent run")
+                    + ", and with the input silent the output is " + (silentPeak > 0 ? "quiet (peak " + dbString (silentPeak) + ")." : String ("silent (exact 0)."));
+    }
+    return true;
+}
+
 void TestRunner::prepare (double sampleRate, int maxBlock)
 {
     if (currentRate > 0)
@@ -141,7 +392,6 @@ void TestRunner::prepare (double sampleRate, int maxBlock)
 //  The user's settings: every test starts from them, and they're put back at
 //  the end, so a run never leaves the plug-in different from how it was found
 //==============================================================================
-static constexpr float paramTolerance = 1.0e-4f;
 
 /** A VST3 processor only hears about a parameter change (from the editor, or
     from setValue) inside its next process() call, and TestRig processes no
@@ -242,6 +492,7 @@ void TestRunner::recordSettings (PluginSettings& out)
         s.changed = std::abs (s.value - s.defaultValue) > paramTolerance;
         s.isBypass = isBypass;
         s.automatable = p->isAutomatable();
+        s.setForTest = std::find (profileParams.begin(), profileParams.end(), i) != profileParams.end();
         out.params.push_back (std::move (s));
     }
 }
@@ -306,7 +557,7 @@ double TestRunner::processOnce (int n, const MidiBuffer& events, int64 position,
     if (input != nullptr && *input)
         for (int ch = 0; ch < numInputs; ++ch)
         {
-            float* d = view.getWritePointer (ch);
+            float* d = view.getWritePointer (inputOffset + ch);
             for (int i = 0; i < n; ++i)
                 d[i] = (*input) (position + i, ch);
         }
@@ -325,8 +576,7 @@ SampleCheck::Tally TestRunner::render (int64 total, const Script& script, int bl
     size_t next = 0;
 
     // events must be in time order
-    Events sorted (script.events);
-    std::stable_sort (sorted.begin(), sorted.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+    Events sorted = gated (script.events, total);
 
     for (int64 pos = 0; pos < total;)
     {
@@ -351,6 +601,20 @@ SampleCheck::Tally TestRunner::render (int64 total, const Script& script, int bl
     }
 
     return tally;
+}
+
+TestRunner::Events TestRunner::gated (Events events, int64 total) const
+{
+    std::stable_sort (events.begin(), events.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+    if (gateNote < 0 || total <= 0)
+        return events;
+
+    // the held note: on at the first sample (before anything else there),
+    // off at the last (after anything else there)
+    events.insert (events.begin(), { 0, MidiMessage::noteOn (1, gateNote, (uint8) jlimit (1, 127, settings.velocity)) });
+    const auto at = std::upper_bound (events.begin(), events.end(), total - 1, [] (int64 t, auto& e) { return t < e.first; });
+    events.insert (at, { total - 1, MidiMessage::noteOff (1, gateNote) });
+    return events;
 }
 
 TestRunner::InputFn TestRunner::tones (std::vector<double> hz, float peak, int64 on, int64 off) const
@@ -415,7 +679,7 @@ void TestRunner::run (TestReport& report)
     FtzState ftzOff (false);
 
     String error;
-    const bool ok = setUpBuses (error);
+    const bool ok = setUpBuses (error, report);
     report.isEffect = isEffect;
     if (! ok)
     {
@@ -423,7 +687,36 @@ void TestRunner::run (TestReport& report)
         return;
     }
 
+    if (extIn)
+        applyProfile (report.extInput);
+
     captureState (report);
+
+    if (extIn)
+    {
+        phase = "External input";
+        progressBase = 0; progressSpan = 0.02;
+        setProgress (0, "is the input heard at all?");
+        bool reaches = false;
+        try { reaches = checkExtInput (report.extInput); }
+        catch (const Stopped&) { report.cancelled = true; }
+        if (! reaches)
+        {
+            if (! report.cancelled)
+            {
+                report.error = report.extInput.summary;
+                log (report.error);
+            }
+            restoreState();
+            flushParameters();
+            putBackUserState();
+            plugin.releaseResources();
+            report.secondsTaken = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - startTicks);
+            progress (1.0, report.cancelled ? "Stopped" : "The external input isn't reaching the output");
+            return;
+        }
+        log (report.extInput.summary);
+    }
 
     const bool doResponse = settings.runResponse && isEffect;
     const double weightA = settings.runAliasing ? 0.5 : 0.0;
@@ -491,6 +784,7 @@ void TestRunner::run (TestReport& report)
     // the user's settings back, all the way to the processor
     restoreState();
     flushParameters();
+    putBackUserState();
     plugin.releaseResources();
 
     report.secondsTaken = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - startTicks);
@@ -959,13 +1253,14 @@ void TestRunner::runNaN (NaNResult& result)
         SampleCheck::Tally all;
         MidiBuffer m;
         const auto script = play ({ 48, 60, 64 }, 0, (int64) (0.4 * baseRate), settings.velocity);
+        const auto events = gated (script.events, (int64) (0.7 * baseRate));
         int64 pos = 0;
         while (pos < (int64) (0.7 * baseRate))
         {
             checkStop();
             const int n = 1 + (int) (rng() % 1024);
             m.clear();
-            for (auto& [t, msg] : script.events)
+            for (auto& [t, msg] : events)
                 if (t >= pos && t < pos + n)
                     m.addEvent (msg, (int) (t - pos));
             processOnce (n, m, pos, &script.input);
@@ -993,7 +1288,9 @@ void TestRunner::runNaN (NaNResult& result)
     // (an effect only gets these if it takes MIDI at all)
     const auto midiCase = [&] (const String& name, std::function<Events (double)> make, double seconds = 0.7)
     {
-        if (isEffect && ! plugin.acceptsMidi())
+        // (and not an instrument tested through its input: its MIDI is
+        // the Instruments tab's business, and the held note would be in the way)
+        if (isEffect && (extIn || ! plugin.acceptsMidi()))
             return;
         specs.push_back ({ "MIDI", name, [=] { standard(); return render ((int64) (seconds * baseRate), make (baseRate), bs); } });
     };

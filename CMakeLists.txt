@@ -86,6 +86,7 @@ endif()
 # The engine: hosting, the tests and the analysis. No GUI.
 set(ENGINE_SOURCES
     Source/TestRunner.cpp
+    Source/ExtInput.cpp
     Source/HarmonicAnalysis.cpp
     Source/DistortionAnalysis.cpp
     Source/FreqResponse.cpp
@@ -200,7 +201,7 @@ endif()
 # Unit tests of the analysis, on synthetic signals
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigAnalysisTests PRODUCT_NAME "TestRigAnalysisTests")
-target_sources(TestRigAnalysisTests PRIVATE Source/HarmonicAnalysis.cpp Source/DistortionAnalysis.cpp Source/FreqResponse.cpp tests/AnalysisTests.cpp)
+target_sources(TestRigAnalysisTests PRIVATE Source/ExtInput.cpp Source/HarmonicAnalysis.cpp Source/DistortionAnalysis.cpp Source/FreqResponse.cpp tests/AnalysisTests.cpp)
 target_compile_definitions(TestRigAnalysisTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(TestRigAnalysisTests PRIVATE
     juce::juce_audio_processors
@@ -245,6 +246,27 @@ if(TESTRIG_FIXTURE)
     target_sources(FaultyFX PRIVATE tests/FaultyFX/FaultyFX.cpp)
     target_compile_definitions(FaultyFX PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
     target_link_libraries(FaultyFX PRIVATE
+        juce::juce_audio_utils
+        PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+
+    # SidechainSynth: an instrument with a side-chain input, off by default,
+    # through a low-pass and a note-gated amp (tests/SidechainSynth): the
+    # --as-effect tests are checked against it
+    juce_add_plugin(SidechainSynth
+        COMPANY_NAME        "${COMPANY_NAME}"
+        PLUGIN_MANUFACTURER_CODE Aeco
+        PLUGIN_CODE         Scsy
+        IS_SYNTH            TRUE
+        NEEDS_MIDI_INPUT    TRUE
+        FORMATS             VST3
+        PRODUCT_NAME        "SidechainSynth"
+        BUNDLE_ID           com.aecobley.sidechainsynth
+        COPY_PLUGIN_AFTER_BUILD FALSE)
+    target_sources(SidechainSynth PRIVATE tests/SidechainSynth/SidechainSynth.cpp)
+    target_compile_definitions(SidechainSynth PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(SidechainSynth PRIVATE
         juce::juce_audio_utils
         PUBLIC
         juce::juce_recommended_config_flags
@@ -300,6 +322,31 @@ if(TESTRIG_FIXTURE)
              COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:TestRigCli>" "-DPLUGIN=--version" "-DARGS="
                      "-DEXPECT_EXIT=0" "-DEXPECT=^TestRig ${APP_VERSION} \\("
                      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/run-cli-test.cmake")
+
+    # An instrument with a side-chain input, tested as an effect through it
+    testrig_cli_test(sidechain-as-effect-lowpass SidechainSynth 0
+        "--as-effect@@--only@@response@@--rates@@44100"
+        "^Ext input \\[PASS\\]  Instrument tested as an effect through its \"Sidechain\" input@@^Response  \\[PASS\\].*a high cut at@@^OVERALL: PASS")
+    testrig_cli_test(sidechain-input-cut-off-is-reported SidechainSynth 2
+        "--as-effect@@--only@@response@@--rates@@44100@@--set@@Input level=0"
+        "^Ext input \\[FAIL\\]@@^ERROR: The external input isn't reaching the output")
+    testrig_cli_test(sidechain-needs-the-held-note SidechainSynth 2
+        "--as-effect@@--no-gate@@--only@@response@@--rates@@44100"
+        "^ERROR: The external input isn't reaching the output.*No note was held")
+    testrig_cli_test(sidechain-own-sound-warns SidechainSynth 0
+        "--as-effect@@--only@@response@@--rates@@44100@@--set@@Osc level=0.5"
+        "^Ext input \\[WARN\\]@@sound of its own")
+    testrig_cli_test(sidechain-all-tests-pass SidechainSynth 0
+        "--as-effect@@--step@@6@@--tail@@8" "^OVERALL: PASS@@^Distortion \\[INFO\\]")
+    add_test(NAME list-tags-ext-in
+             COMMAND "${CMAKE_COMMAND}"
+                     "-DCLI=$<TARGET_FILE:TestRigCli>"
+                     "-DPLUGIN=--list"
+                     "-DARGS=--path@@$<TARGET_FILE_DIR:SidechainSynth>/VST3@@--path@@$<TARGET_FILE_DIR:FaultySynth>/VST3"
+                     "-DEXPECT_EXIT=0"
+                     "-DEXPECT=^VST3 instrument  SidechainSynth .*\\[ext in: \"Sidechain\"\\]@@^1 instrument has an audio input"
+                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/run-cli-test.cmake")
+    set_tests_properties(list-tags-ext-in PROPERTIES TIMEOUT 300)
 
     testrig_cli_test(faultyfx-lowpass-passes FaultyFX 0
         "--only@@response@@--set@@Drive=0@@--set@@Denormal trap=0@@--set@@Latency lie=0@@--set@@Tone=0.5" "^Response  \\[PASS\\]")

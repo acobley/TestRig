@@ -63,6 +63,21 @@ private:
     std::vector<float> originalValues;
     bool isEffect = false;
     int numChannels = 2, numOutputs = 2, numInputs = 0;
+
+    // An instrument tested as an effect through its audio input (see
+    // TestSettings::instrumentAsEffect): the input is fed at inputOffset in
+    // the process buffer (the channels of the buses before it come first),
+    // and every render holds gateNote from its first sample to its last
+    bool extIn = false;
+    int inputOffset = 0;
+    int gateNote = -1;
+
+    // The user's settings when a profile (ExtInput::Profile) changes some for
+    // the run: put back at the very end, over the test settings
+    juce::MemoryBlock userState;
+    std::vector<float> userValues;
+    bool profileApplied = false;
+    std::vector<int> profileParams;
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
     double currentRate = 0;
@@ -75,7 +90,12 @@ private:
     struct Sighting { juce::String where; SampleCheck::Tally tally; double rate; };
     std::vector<Sighting> sightings;
 
-    bool setUpBuses (juce::String& error);
+    bool setUpBuses (juce::String& error, TestReport&);
+    bool setUpExtInput (juce::String& error, ExtInputResult&);
+    void applyProfile (ExtInputResult&);
+    void putBackUserState();
+    /** Is the external input heard at all? Fills r; false if it isn't. */
+    bool checkExtInput (ExtInputResult& r);
     void prepare (double sampleRate, int maxBlock);
     void captureState (TestReport&);
     void recordSettings (PluginSettings&);
@@ -90,6 +110,10 @@ private:
     {
         return render (total, Script { e, {} }, blockSize, f);
     }
+
+    /** The events in time order, with the held note (an instrument tested
+        through its input) wrapped round them: on at 0, off at total - 1. */
+    Events gated (Events, juce::int64 total) const;
 
     /** One processBlock of n samples (n <= the prepared maximum), its input
         filled from `input` (or silent), starting at `position`. */

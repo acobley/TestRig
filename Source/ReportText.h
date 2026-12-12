@@ -28,4 +28,7 @@ namespace ReportText
 
     /** One CSV row per parameter as tested. */
     juce::String settingsCsv (const TestReport&);
+
+    /** An instrument tested through its audio input: which input, the reach check, any settings TestRig changed. Empty otherwise. */
+    juce::String extInputText (const TestReport&);
 }

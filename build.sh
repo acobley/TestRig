@@ -81,6 +81,7 @@ fi
 CLI="build/TestRigCli_artefacts/$CONFIG/TestRigCli"
 FAULTY="build/FaultySynth_artefacts/$CONFIG/VST3/FaultySynth.vst3"
 FAULTYFX="build/FaultyFX_artefacts/$CONFIG/VST3/FaultyFX.vst3"
+SIDECHAIN="build/SidechainSynth_artefacts/$CONFIG/VST3/SidechainSynth.vst3"
 echo
 echo "Built: $APP"
 echo "       $CLI"
@@ -142,6 +143,43 @@ if [ "$TEST" = 1 ]; then
 	echo
 	echo "== FaultyFX with Drive off: a clean path reads THD below -120 dB =="
 	"$CLI" "$FAULTYFX" --only distortion --rates 44100 --set "Drive=0" | grep -E "^Distortion \[INFO\]  THD .* \(-1[2-9][0-9]\.[0-9] dB\)"
+
+	echo
+	echo "== SidechainSynth as an effect: the tests go into its side-chain, a note held; its low-pass is measured =="
+	out=$("$CLI" "$SIDECHAIN" --as-effect --only response --rates 44100)
+	echo "$out" | grep -E "^Ext input \[PASS\]  Instrument tested as an effect through its \"Sidechain\" input"
+	echo "$out" | grep -E "^Response  \[PASS\].*a high cut at"
+
+	echo
+	echo "== SidechainSynth with its input turned off: TestRig must say the input isn't reaching the output =="
+	set +e
+	out=$("$CLI" "$SIDECHAIN" --as-effect --only response --rates 44100 --set "Input level=0")
+	code=$?
+	set -e
+	if [ "$code" != 2 ]; then echo "expected couldn't-run (exit 2), got exit $code"; exit 1; fi
+	echo "$out" | grep -E "^ERROR: The external input isn't reaching the output"
+
+	echo
+	echo "== SidechainSynth with no note held: its amp stays shut, and TestRig says so =="
+	set +e
+	out=$("$CLI" "$SIDECHAIN" --as-effect --no-gate --only response --rates 44100)
+	code=$?
+	set -e
+	if [ "$code" != 2 ]; then echo "expected couldn't-run (exit 2), got exit $code"; exit 1; fi
+	echo "$out" | grep -E "No note was held"
+
+	echo
+	echo "== SidechainSynth with its own oscillator up: TestRig warns that it adds sound of its own =="
+	"$CLI" "$SIDECHAIN" --as-effect --only response --rates 44100 --set "Osc level=0.5" | grep -E "^Ext input \[WARN\]"
+
+	echo
+	echo "== SidechainSynth: every test through the side-chain =="
+	"$CLI" "$SIDECHAIN" --as-effect --step 6 --tail 8 | grep -E "^OVERALL: PASS"
+
+	echo
+	echo "== --list tags it [ext in] =="
+	"$CLI" --list --path "$(dirname "$SIDECHAIN")" | grep -E "^VST3 instrument  SidechainSynth .*\[ext in: \"Sidechain\"\]"
+
 	echo
 	echo "All good."
 fi

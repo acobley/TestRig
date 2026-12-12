@@ -19,7 +19,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    /** TestRig <plugin.vst3 | .component | AU identifier> [--set "Name=0.5"]... [--export <folder>] [--quit]: load that plug-in
+    /** TestRig <plugin.vst3 | .component | AU identifier> [--set "Name=0.5"]... [--as-effect] [--export <folder>] [--quit]: load that plug-in
+        (--as-effect: an instrument with an audio input, tested through it)
         and run the tests straight away (with the saved settings); then
         optionally save the report and quit. */
     void runFromCommandLine (const juce::StringArray& args);
@@ -70,7 +71,10 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tooltips { this, 600 };
 
-    void choose (const juce::PluginDescription&);
+    void choose (const juce::PluginDescription&, bool asEffect = false);
+    bool testAsEffect = false;   // an instrument picked from the Effects tab: tested through its audio input
+    bool runsAsEffect() const { return ! description.isInstrument || testAsEffect; }
+    juce::String kindText() const;
     void loaded (std::unique_ptr<juce::AudioPluginInstance>, const juce::String& error);
     void ready();
     void unload();

@@ -87,6 +87,50 @@ macOS and Windows. On Windows, see [Windows](#windows).
    `nan-cases.csv`, `settings.csv` (and `response.csv` for an effect), the log and the same
    PDF as `report.pdf` into a new folder.
 
+### Instruments with an audio input (Ext In, side-chain)
+
+Some instruments take audio in as well as notes: an **Ext In** or side-chain
+bus that feeds their own filter, ring modulator or vocoder (Minisonic's EXT IN
+jack, for one). TestRig lists them on the **Effects** tab too, tagged
+**Instrument · ext in**, and keeps them on the Instruments tab as before.
+Picked from the Effects tab, the instrument is tested as an effect: the
+aliasing tones, the denormal chord of sines, the NaN/Inf input signals, the
+response sweep and the distortion tone all go into that input (stereo, or
+mono if it won't take stereo; any other input gets silence), and **A4 is held
+from the first sample of each test signal to the last**, so an envelope or
+VCA that only opens on a note is open. A4 because it's 0 V on most
+keyboards' CV, so key tracking leaves the filter where it's set. The MIDI
+edge cases are left to the Instruments tab.
+
+The input is chosen by name (Sidechain, SC, Ext In, Aux, Key), else the only
+one, else bus 1. A VST3 instrument's side-chain is usually off until a host
+routes one, and a VST3 scan doesn't see buses that are off, so TestRig loads
+each VST3 instrument it hasn't seen before once, in the background, to look
+(not while a test runs; the answer is kept against the file's date). An AU's
+scan already sees its input.
+
+**First, a check that the input reaches the output.** With the note held,
+TestRig renders half a second with the input silent and half a second with
+three probe tones in it (311 Hz, 1.37 kHz and 4.7 kHz, between A4's
+harmonics, so a low-, band- or high-pass lets one through) and measures each
+tone in the output. If none comes out 20 dB above the silent run, nothing
+else runs: the report says the external input isn't reaching the output, and
+what to check, rather than passing every test on silence. If the input gets
+through but the instrument makes sound of its own with the input silent
+(an oscillator or noise still in the mix), the check warns: the tests would
+count that sound too.
+
+**Minisonic** needs a patch change for its input to be heard at all: its
+default patch leaves EXT IN unplugged. If nothing is patched from EXT IN,
+TestRig patches EXT IN into FILTER IN1 for the run and unplugs OSC2's path to
+ES2 and the envelope sweep into the filter's CV2, so the response is the
+filter (at FREQ, RESP and the ES/VCA1 level as you set them) and nothing else.
+These are labelled in the report and marked on the Settings tab, and your
+patch is put back afterwards. Patch EXT IN yourself and TestRig leaves your
+patch alone; `--no-profile` turns this off. Other instruments get no changes:
+the held note opens them and your patch or preset decides the mix (turn the
+oscillators down and the input up).
+
 ### Reading the graphs
 
 - **Aliasing / Sweep spectrogram**: one column per note, frequency up the
@@ -148,14 +192,15 @@ instrument or effect, name, maker, file), the folders searched and anything
 that failed; `--list --path <folder>` (repeatable) scans only those folders,
 VST3s only.
 `--only aliasing,denormals,nan,response,distortion` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--thd-hz 1000` and `--thd-level -6` set the distortion test's tone (default: `--level`). `--program "Telephone Line"` picks one of the plug-in's factory programs by name or number before testing (`--program list` prints them). `--set "Name=0.5"` sets a
-parameter (0-1) first, and the report ends with its value after the run. `--settle 1` is how long the message loop runs after the
+parameter (0-1) first, and the report ends with its value after the run; a value that isn't a number is the parameter's text (`--set "Patch Filter In 1=EXT IN"`).
+`--as-effect` (or `--sidechain`) tests an instrument with an audio input as an effect, through that input (see above); `--input-bus 1` picks the input, `--gate-note 69` the note held, `--no-gate` holds none, `--no-profile` skips Minisonic's EXT IN patch. `--list` tags instruments with an input `[ext in: "<bus>"]`, loading VST3 instruments to find out (`--no-probe` skips that). `--settle 1` is how long the message loop runs after the
 plug-in loads, before testing (see above). Both the CLI and the app take a
 `.vst3` or a `.component` path, or an Audio Unit identifier as the app's list
 stores it, such as `"AudioUnit:Synths/aumu,NTWS,KORG"`. The app takes
-`TestRig <plugin> [--set "Name=0.5"] [--export <folder>] [--pdf <file.pdf>] --quit`
+`TestRig <plugin> [--set "Name=0.5"] [--as-effect] [--export <folder>] [--pdf <file.pdf>] --quit`
 to run, save the report (a folder, a PDF or both) and quit.
 
-## FaultySynth and FaultyFX
+## FaultySynth, FaultyFX and SidechainSynth
 
 `tests/FaultySynth` and `tests/FaultyFX` are a deliberately broken VST3
 instrument and effect, built alongside (not installed), used to check that
@@ -172,7 +217,15 @@ the tests catch what they claim:
 - saved state: FaultySynth's **Not saved** is left out of its state chunk;
   TestRig should note it and still test with, and leave, the value you set
 
-`./build.sh --test` runs both, expects all three tests to fail, and checks
+`tests/SidechainSynth` is an instrument with a side-chain input (off by
+default, as Minisonic's is) through a one-pole low-pass (**Cutoff**, 0.5 =
+1 kHz) and an amp that opens only with a note held (**Needs note**).
+**Input level** 0 cuts the input off and **Osc level** mixes in a saw of its
+own: the tests check that `--as-effect` measures the low-pass, says the input
+isn't reaching the output with it cut off or with no note held, and warns
+about the saw.
+
+`./build.sh --test` runs them, expects all three tests to fail, and checks
 that they pass with the faults switched off. It also checks that the CLI's
 "After the run:" lines show each `--set` parameter still at its value.
 
