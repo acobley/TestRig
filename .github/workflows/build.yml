@@ -66,18 +66,37 @@ jobs:
         env:
           WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
           WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
-        run: installer/windows/sign.ps1 build/TestRig_artefacts/Release/TestRig.exe build/TestRigCli_artefacts/Release/TestRigCli.exe
+        run: installer/windows/sign.ps1 build/TestRig_artefacts/Release/TestRig.exe
 
-      - name: Stage
-        shell: bash
+      # The installer (TestRig.exe only: TestRigCli is built and tested above,
+      # since ctest uses it, but isn't shipped), signed when the cert is set.
+      - name: Build installer
+        id: installer
+        shell: pwsh
         run: |
-          mkdir -p dist/TestRig
-          cp build/TestRig_artefacts/Release/TestRig.exe \
-             build/TestRigCli_artefacts/Release/TestRigCli.exe \
-             installer/windows/README-windows.txt dist/TestRig/
-          cp README.md dist/TestRig/README.md
-      - name: Upload
+          $version = (Select-String -Path CMakeLists.txt -Pattern '^set\(APP_VERSION\s+"([^"]+)"').Matches[0].Groups[1].Value
+          if (-not $version) { throw 'APP_VERSION not found in CMakeLists.txt' }
+          # Inno Setup 6: on the runner image, or from Chocolatey if not.
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+            if (-not (Test-Path $iscc)) { throw 'Inno Setup could not be installed' }
+          }
+          & $iscc /Qp "/DAppVersion=$version" installer/windows/TestRig.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          $setup = "build/installer/TestRig-$version-windows-setup.exe"
+          if (-not (Test-Path $setup)) { throw "no installer at $setup" }
+          "setup=$setup" >> $env:GITHUB_OUTPUT
+      - name: Sign installer
+        if: steps.cert.outputs.have == 'true'
+        shell: pwsh
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: installer/windows/sign.ps1 ${{ steps.installer.outputs.setup }}
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: TestRig-windows
-          path: dist/TestRig
+          name: TestRig-windows-installer
+          path: ${{ steps.installer.outputs.setup }}
+          if-no-files-found: error

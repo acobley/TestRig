@@ -200,14 +200,16 @@ machine in the loop yet.
 
 - `.github/workflows/build.yml`: on every push to `main`, every pull request,
   and by hand (Actions > Build > Run workflow). The Windows job configures,
-  builds Release, runs `ctest` and uploads **TestRig-windows** (TestRig.exe,
-  TestRigCli.exe, README-windows.txt, README.md) as an artifact: Actions > the
-  run > Artifacts. CI is Windows only: the Mac is built, tested, signed and
+  builds Release, runs `ctest`, builds the installer and uploads it as
+  **TestRig-windows-installer** (`TestRig-<version>-windows-setup.exe`):
+  Actions > the run > Artifacts. CI is Windows only: the Mac is built, tested, signed and
   notarised locally with `build.sh` and `installer/build-installer.sh`.
 - `.github/workflows/windows-release.yml`: started by `publish-release.sh`
   after it creates a release, or by hand with a tag. It checks out the tag,
-  checks the tag matches `APP_VERSION`, builds, runs `ctest`, and attaches
-  `TestRig-<version>-windows-x64.zip` and its `.sha256` to that release.
+  checks the tag matches `APP_VERSION`, builds, runs `ctest`, builds and
+  signs the installer, and attaches `TestRig-<version>-windows-setup.exe` and
+  its `.sha256` to that release. The Windows release is the app only:
+  TestRigCli is built and tested but not shipped.
 
 Both cache JUCE (keyed on its version) and hand it to FetchContent with
 `FETCHCONTENT_SOURCE_DIR_JUCE`.
@@ -238,9 +240,10 @@ go to CMake (`setup-vs.bat -DJUCE_DIR=C:\src\JUCE`). The app is
 - The `-Wno-deprecated-declarations` and `-ffile-prefix-map` flags are
   Clang/GCC-only and are skipped under MSVC.
 
-**Running it on a PC**: unzip anywhere and run TestRig.exe (see
-`installer/windows/README-windows.txt`, which goes in the zip). It isn't code
-signed on Windows, so SmartScreen warns: More info > Run anyway. Scan finds
+**Running it on a PC**: run `TestRig-<version>-windows-setup.exe`; it installs
+TestRig into Program Files with a Start menu shortcut (see
+`installer/windows/README-windows.txt`, which it installs too). It is
+self-signed, so SmartScreen warns: More info > Run anyway. Scan finds
 VST3s in `C:\Program Files\Common Files\VST3` and
 `%LOCALAPPDATA%\Programs\Common\VST3`.
 
@@ -248,5 +251,4 @@ VST3s in `C:\Program Files\Common Files\VST3` and
 built it and run the tests (and not until the first Actions run). Untested:
 the GUI on Windows (DPI scaling, the file choosers), scanning and loading
 third-party VST3s, a plug-in crash during a scan, PDF/Export to a Windows
-folder, and the denormal timings on a real x86 PC. There is no Windows
-installer or code signing.
+folder, the denormal timings on a real x86 PC, and the installer itself.

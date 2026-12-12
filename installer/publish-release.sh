@@ -3,8 +3,8 @@
 # installer/publish-release.sh
 #
 # Publish a built, signed, notarised, stapled TestRig .pkg as a GitHub
-# Release, then start the GitHub Actions build of the Windows zip from the
-# same tag and attach it to the same release. Modelled on the plug-in
+# Release, then start the GitHub Actions build of the Windows installer
+# (setup.exe) from the same tag and attach it to the same release. Modelled on the plug-in
 # projects' publish-release.sh.
 #
 # It does NOT build or sign anything - build-installer.sh does that, once -
@@ -18,11 +18,11 @@
 #   --commit      the commit to tag (see "WHICH COMMIT" below)
 #   --remote      push somewhere other than origin (or REMOTE=)
 #
-# THE WINDOWS ZIP
+# THE WINDOWS INSTALLER
 #
 #   After the release is created, this runs the windows-release.yml workflow
 #   on the tag (gh workflow run), waits for it (gh run watch) and prints the
-#   zip's URL. The workflow builds the TAGGED commit, so that commit must
+#   setup.exe's URL. The workflow builds the TAGGED commit, so that commit must
 #   contain .github/workflows/windows-release.yml: this refuses to start if it
 #   doesn't (a release from before the Windows build existed: --no-windows).
 #   If the Windows build fails, the Mac release is already published; fix it
@@ -38,7 +38,7 @@
 #     the bytes, so a hash taken before it is wrong) or still a placeholder;
 #   * uncommitted changes: the tag would not describe the tree;
 #   * a tagged commit without the Windows release workflow (unless
-#     --no-windows), since the zip must come from the same source;
+#     --no-windows), since the installer must come from the same source;
 #   * a tag v<version> that already exists, here or on GitHub, at another
 #     commit, or a GitHub release that already exists. A published tag is
 #     never moved: bump the version instead.
@@ -177,7 +177,7 @@ git -C "$ROOT" merge-base --is-ancestor "$TAG_COMMIT" HEAD || die \
 if [ "$WINDOWS" = 1 ]; then
     git -C "$ROOT" cat-file -e "$TAG_COMMIT:.github/workflows/$WIN_WORKFLOW" 2>/dev/null || die \
         "the commit to tag, ${TAG_COMMIT:0:7}, has no .github/workflows/$WIN_WORKFLOW,
-so the Windows zip can't be built from $TAG. The workflow runs from the tag
+so the Windows installer can't be built from $TAG. The workflow runs from the tag
 and builds that commit, so the Windows build must be committed before the
 version bump that is tagged. Either publish the Mac .pkg alone with
 --no-windows, or release a new version made after the Windows build landed."
@@ -207,15 +207,15 @@ run git -C "$ROOT" push "$REMOTE" "refs/tags/$TAG"
 say "creating the GitHub release"
 run gh release create "$TAG" "$PKG" --repo "$repo" --title "$NAME $VERSION" --notes-file "$NOTES" --verify-tag
 
-#--- the Windows zip, built by GitHub Actions from the same tag -----------
-WIN_ZIP="$NAME-$VERSION-windows-x64.zip"
+#--- the Windows installer, built by GitHub Actions from the same tag -----
+WIN_SETUP="$NAME-$VERSION-windows-setup.exe"
 win_ok=0
 if [ "$WINDOWS" = 1 ]; then
     say "starting the Windows build ($WIN_WORKFLOW) on $TAG"
     run gh workflow run "$WIN_WORKFLOW" --repo "$repo" --ref "$TAG" -f tag="$TAG"
     if [ "$DRY_RUN" = 1 ]; then
         echo "    [dry run] would then find that run (gh run list --workflow $WIN_WORKFLOW --branch $TAG),"
-        echo "              wait for it with gh run watch <id> --exit-status, and print the zip's URL"
+        echo "              wait for it with gh run watch <id> --exit-status, and print the installer's URL"
     else
         # a dispatched run takes a few seconds to be listed
         run_id=""
@@ -236,7 +236,7 @@ if [ "$WINDOWS" = 1 ]; then
                 echo >&2
                 echo "publish-release: the Windows build FAILED. The Mac release is already published." >&2
                 echo "    The log:   gh run view $run_id --repo $repo --log-failed" >&2
-                echo "    Fix it, then build the zip again for this release:" >&2
+                echo "    Fix it, then build the installer again for this release:" >&2
                 echo "               gh workflow run $WIN_WORKFLOW --repo $repo --ref $TAG -f tag=$TAG" >&2
                 echo "    (a fix on main can't change $TAG's source: if the fix is in the code," >&2
                 echo "     release a new version rather than moving the tag)" >&2
@@ -255,11 +255,11 @@ echo
 echo "      https://github.com/$repo/releases/tag/$TAG"
 echo "      https://github.com/$repo/releases/download/$TAG/$NAME-$VERSION.pkg"
 if [ "$WINDOWS" = 1 ] && { [ "$DRY_RUN" = 1 ] || [ "$win_ok" = 1 ]; }; then
-    echo "      https://github.com/$repo/releases/download/$TAG/$WIN_ZIP"
-    echo "      (and $WIN_ZIP.sha256 beside it)"
+    echo "      https://github.com/$repo/releases/download/$TAG/$WIN_SETUP"
+    echo "      (and $WIN_SETUP.sha256 beside it)"
 fi
 echo
-echo "    The .pkg (and the Windows zip) are RELEASE ASSETS: under Releases, not in the"
+echo "    The .pkg (and the Windows setup.exe) are RELEASE ASSETS: under Releases, not in the"
 echo "    repository's file list. Download it from that URL in a browser and"
 echo "    install from the download - a browser sets the quarantine attribute"
 echo "    that makes Gatekeeper check it; curl and scp do not."

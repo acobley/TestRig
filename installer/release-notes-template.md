@@ -17,18 +17,24 @@ Developer ID and notarised by Apple.
 
 Requires macOS 11 or later. Universal: runs natively on Apple silicon and Intel.
 
-**Windows (x64):** `TestRig-__VERSION__-windows-x64.zip`, built by GitHub
+**Windows (x64):** `TestRig-__VERSION__-windows-setup.exe`, built by GitHub
 Actions from the same tag and attached a few minutes after the release
-appears. Unzip anywhere and run `TestRig.exe` (VST3 plug-ins only). It is
+appears. Run it to install TestRig into Program Files with a Start menu
+shortcut (VST3 plug-ins only; uninstall from Settings > Apps). The Windows
+release is the app only: TestRigCli is not included. The installer is
 self-signed (publisher "AE Cobley"), not signed by an authority Windows
 trusts, so SmartScreen warns: choose More info > Run anyway. Its SHA-256
-is in `TestRig-__VERSION__-windows-x64.zip.sha256` beside it.
+is in `TestRig-__VERSION__-windows-setup.exe.sha256` beside it.
 
 ## Uninstall
+
+On the Mac:
 
 ```bash
 sudo rm -rf /Applications/TestRig.app /usr/local/bin/TestRigCli
 ```
+
+On Windows: Settings > Apps > Installed apps > TestRig > Uninstall.
 
 ## Checksum
 
