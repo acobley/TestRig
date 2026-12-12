@@ -9,12 +9,13 @@
     worker thread, then hands the finished report to the message thread, and
     the views only ever read it.
 */
-enum class Verdict { notRun, pass, warn, fail };
+enum class Verdict { notRun, info, pass, warn, fail };   // info: measured, not judged (worst() ranks it under pass)
 
 inline juce::String verdictName (Verdict v)
 {
     switch (v)
     {
+        case Verdict::info: return "INFO";
         case Verdict::pass: return "PASS";
         case Verdict::warn: return "WARN";
         case Verdict::fail: return "FAIL";
@@ -50,7 +51,13 @@ struct TestSettings
     // Frequency response (effects only): a log sine sweep at fxInputDb
     double sweepSeconds = 3.0;
 
-    bool runAliasing = true, runDenormals = true, runNaN = true, runResponse = true;
+    // Distortion: one steady tone (an effect) or held note (an instrument)
+    // near this frequency; an effect's tone at distortionDb peak. The tone is
+    // moved to an odd FFT bin (see DistortionAnalysis::coherentToneHz)
+    double distortionHz = 1000.0;
+    float distortionDb = -6.0f;
+
+    bool runAliasing = true, runDenormals = true, runNaN = true, runResponse = true, runDistortion = true;
 };
 
 //==============================================================================
@@ -175,6 +182,49 @@ struct ResponseResult
 };
 
 //==============================================================================
+/** Harmonic distortion of one steady tone at one sample rate, measured like
+    The Lab's Distortion view: dB relative to the fundamental. */
+struct DistortionHarmonic
+{
+    int h = 0;                       // 2..10
+    double hz = 0;
+    float dbc = -200.0f;             // power in the harmonic's window lobe, re the fundamental's
+    bool aboveNyquist = false;       // not measurable at this rate
+    bool atFloor = false;            // less than 10 dB above the local noise floor: an upper bound
+};
+
+struct DistortionRate
+{
+    double sampleRate = 0;
+    int fftSize = 0;
+    int note = -1;                   // instruments: the note held
+    double inputHz = 0;              // effects: the tone fed in (on an odd FFT bin)
+    float inputDbfs = -200.0f;       // effects: its peak level
+    double f0 = 0;                   // the fundamental as measured
+    float fundamentalDbfs = -200.0f; // its peak level in the output
+    bool silent = false;
+    int channel = 0;                 // 0 = left
+
+    float thdPercent = 0, thdDb = -200.0f;          // every harmonic below Nyquist (as The Lab's THD)
+    float thd10Percent = 0, thd10Db = -200.0f;      // H2..H10 only
+    float thdnPercent = 0, thdnDb = -200.0f;        // everything but the fundamental, 20 Hz..20 kHz (or Nyquist)
+    float evenDb = -200.0f, oddDb = -200.0f;        // H2+H4+.. and H3+H5+.. re the fundamental
+    int harmonicsCounted = 0;                       // up to Nyquist
+    float noiseFloorDbc = -200.0f;                  // median bin, re the fundamental's peak bin
+    std::vector<DistortionHarmonic> harmonics;      // H2..H10
+    std::vector<float> spectrumDb;                  // per bin, dB re the fundamental's peak bin
+
+    float binHz() const { return fftSize > 0 ? (float) (sampleRate / fftSize) : 0.0f; }
+};
+
+struct DistortionResult
+{
+    Verdict verdict = Verdict::notRun;
+    juce::String summary;
+    juce::StringArray findings;
+    std::vector<DistortionRate> rates;
+};
+
 //==============================================================================
 /** One parameter as the tests ran it. */
 struct ParamSetting
@@ -231,6 +281,7 @@ struct TestReport
     DenormalResult denormals;
     NaNResult nan;
     ResponseResult response;
+    DistortionResult distortion;
 
     // Parameters the plug-in's own saved state (its chunk) didn't bring back
     // when TestRig restored it, as "Quality (High -> Low)". TestRig sets these
@@ -249,5 +300,9 @@ struct TestReport
              + (stateNotRestored.size() == 1 ? "it." : "them.");
     }
 
-    Verdict overall() const { return worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict); }
+    Verdict overall() const
+    {
+        // Distortion is information (INFO) unless it couldn't measure (WARN)
+        return worst (worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict), distortion.verdict);
+    }
 };

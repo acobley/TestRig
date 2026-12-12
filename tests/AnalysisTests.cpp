@@ -2,6 +2,7 @@
 #include "../Source/HarmonicAnalysis.h"
 #include "../Source/SampleCheck.h"
 #include "../Source/FreqResponse.h"
+#include "../Source/DistortionAnalysis.h"
 #include <iostream>
 #include <limits>
 
@@ -249,6 +250,103 @@ int main()
         check (DenormalRules::classifyTailCost (2.0f, 3.0f, false) == TailCost::denormal,
                "2x slower with output that changes under FTZ is denormal arithmetic: fail");
         check (DenormalRules::classifyTailCost (40.0f, 200.0f, false) == TailCost::denormal, "the trap still fails");
+    }
+
+    std::cout << "Distortion (THD)\n";
+    {
+        // a sine with harmonics at known levels re the fundamental (dBc)
+        const auto tone = [] (double f0, double rate, int samples, std::vector<std::pair<int, double>> harmonics)
+        {
+            std::vector<float> x ((size_t) samples);
+            for (int i = 0; i < samples; ++i)
+            {
+                const double t = (double) i / rate;
+                double v = 0.5 * std::sin (juce::MathConstants<double>::twoPi * f0 * t);
+                for (auto [h, dbc] : harmonics)
+                    v += 0.5 * std::pow (10.0, dbc / 20.0) * std::sin (juce::MathConstants<double>::twoPi * h * f0 * t + 0.3 * h);
+                x[(size_t) i] = (float) v;
+            }
+            return x;
+        };
+        const auto run = [&] (double requested, double rate, std::vector<std::pair<int, double>> hs, bool coherent)
+        {
+            const int order = DistortionAnalysis::fftOrderFor (rate);
+            const double f = coherent ? DistortionAnalysis::coherentToneHz (requested, rate, order) : requested;
+            const auto x = tone (f, rate, samplesNeeded (order, DistortionAnalysis::frames), hs);
+            return DistortionAnalysis::analyse (powerSpectrum ({ x }, rate, order), f, coherent);
+        };
+
+        // the tone's bin: odd, near 1 kHz, folded harmonics clear of the harmonics
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+        {
+            const int order = DistortionAnalysis::fftOrderFor (rate);
+            const double f = DistortionAnalysis::coherentToneHz (1000.0, rate, order);
+            const double k = f * (1 << order) / rate;
+            std::cout << "    " << rate << " Hz: tone " << juce::String (f, 3) << " Hz (bin " << k << ")\n";
+            check (std::abs (k - std::round (k)) < 1e-6 && ((juce::int64) std::llround (k) % 2) == 1, "on an odd bin");
+            check (std::abs (f - 1000.0) < 5.0, "within 5 Hz of 1 kHz");
+        }
+        {
+            // The Lab's 999.76 Hz at 48 kHz (bin 1365): 65536 mod 1365 = 16, so
+            // its folded harmonics sit 16 bins (12 Hz) from the harmonics - moved
+            const double f = DistortionAnalysis::coherentToneHz (1000.0, 48000.0, 16);
+            check (std::abs (f - 999.755859375) > 0.1, "48 kHz: not bin 1365, whose aliases sit 12 Hz from the harmonics");
+        }
+
+        // sine + H2 at -40 dB + H3 at -50 dB: THD = sqrt (0.01^2 + 0.00316^2) = 1.049 %
+        for (double rate : { 44100.0, 96000.0 })
+        {
+            auto r = run (1000.0, rate, { { 2, -40.0 }, { 3, -50.0 } }, true);
+            const double expected = 100.0 * std::sqrt (std::pow (10.0, -4.0) + std::pow (10.0, -5.0));
+            std::cout << "    " << rate << " Hz coherent: THD " << r.thdPercent << " % (" << r.thdDb << " dB), H2 "
+                      << r.harmonics[0].dbc << ", H3 " << r.harmonics[1].dbc << ", H4 " << r.harmonics[2].dbc
+                      << ", THD+N " << r.thdnPercent << " %, fundamental " << r.fundamentalDbfs << " dBFS, floor " << r.noiseFloorDbc << "\n";
+            check (! r.silent, "not silent");
+            check (std::abs (r.thdPercent - expected) < 0.005, "THD 1.049 % (+-0.005)");
+            check (std::abs (r.thd10Percent - expected) < 0.005, "H2-H10 THD the same");
+            check (std::abs (r.thdDb - 20.0 * std::log10 (expected / 100.0)) < 0.05, "THD -39.6 dB");
+            check (std::abs (r.harmonics[0].dbc + 40.0f) < 0.05f && std::abs (r.harmonics[1].dbc + 50.0f) < 0.05f, "H2 -40, H3 -50 (+-0.05)");
+            check (r.harmonics[2].dbc < -130.0f && r.harmonics[2].atFloor, "H4 absent, at the floor");
+            check (std::abs (r.fundamentalDbfs + 6.02f) < 0.05f, "fundamental -6.02 dBFS (amplitude 0.5)");
+            check (std::abs (r.thdnPercent - expected) < 0.01, "THD+N = THD with no noise");
+            check (r.evenDb > r.oddDb + 9.0f, "even-dominant");
+        }
+
+        // the same, off-bin (an instrument's note): f0 searched for, harmonics at their peaks
+        {
+            auto r = run (1046.5, 44100.0, { { 2, -40.0 }, { 3, -50.0 } }, false);
+            std::cout << "    off-bin 1046.5 Hz: f0 " << r.f0 << ", THD " << r.thdPercent << " %, H2 " << r.harmonics[0].dbc << ", H3 " << r.harmonics[1].dbc << "\n";
+            check (std::abs (r.f0 - 1046.5) < 0.05, "f0 found");
+            check (std::abs (r.thdPercent - 1.049f) < 0.01f, "THD 1.049 % off-bin too (lobe sums, no scalloping)");
+        }
+
+        // a pure float sine: the measurement's own floor
+        {
+            auto r = run (1000.0, 44100.0, {}, true);
+            std::cout << "    pure float sine: THD " << r.thdDb << " dB, floor " << r.noiseFloorDbc << " dB\n";
+            check (r.thdDb < -120.0f, "pure sine: THD below -120 dB");
+        }
+
+        // hard clipping: odd harmonics, heavy THD; H2..H10 shown, more counted
+        {
+            const int order = DistortionAnalysis::fftOrderFor (44100.0);
+            const double f = DistortionAnalysis::coherentToneHz (1000.0, 44100.0, order);
+            auto x = tone (f, 44100.0, samplesNeeded (order, DistortionAnalysis::frames), {});
+            for (auto& v : x) v = juce::jlimit (-0.25f, 0.25f, v);
+            auto r = DistortionAnalysis::analyse (powerSpectrum ({ x }, 44100.0, order), f, true);
+            std::cout << "    clipped at -12 dBFS: THD " << r.thdPercent << " %, H3 " << r.harmonics[1].dbc << ", H2 " << r.harmonics[0].dbc
+                      << ", " << r.harmonicsCounted << " harmonics counted\n";
+            check (r.thdPercent > 10.0f, "heavy THD");
+            check (r.oddDb > r.evenDb + 40.0f, "odd-dominant");
+            check (r.harmonicsCounted == 21, "every harmonic below Nyquist counted (H2..H22)");
+            check (r.harmonics.size() == 9, "H2..H10 reported");
+        }
+
+        {
+            std::vector<float> quiet ((size_t) samplesNeeded (16, DistortionAnalysis::frames), 0.0f);
+            auto r = DistortionAnalysis::analyse (powerSpectrum ({ quiet }, 44100.0, 16), 1000.0, true);
+            check (r.silent, "silence is marked silent");
+        }
     }
 
     std::cout << (failures == 0 ? "\nAll passed\n" : "\nFAILURES: ") << (failures == 0 ? "" : juce::String (failures).toRawUTF8()) << "\n";

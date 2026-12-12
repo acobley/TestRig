@@ -46,8 +46,8 @@ private:
     // settings
     juce::Label settingsTitle, ratesLabel, blockLabel, notesLabel, toLabel, stepLabel, tailLabel, levelLabel, testsLabel;
     juce::OwnedArray<juce::ToggleButton> rateButtons;
-    juce::ComboBox blockBox, lowNoteBox, highNoteBox, stepBox, tailBox, levelBox;
-    juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" }, responseToggle { "Response (FX)" };
+    juce::ComboBox blockBox, lowNoteBox, highNoteBox, stepBox, tailBox, levelBox, thdHzBox;
+    juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" }, responseToggle { "Response (FX)" }, distortionToggle { "Distortion" };
 
     juce::TextButton editButton { "Edit patch..." }, runButton { "Run Tests" }, stopButton { "Stop" }, exportButton { "Export..." }, pdfButton { "Save PDF..." };
     double progress = 0;
@@ -61,6 +61,7 @@ private:
     DenormalView denormalView;
     NaNView nanView;
     ResponseView responseView;
+    DistortionView distortionView;
     SettingsView settingsView;
     juce::TextEditor logView;
 

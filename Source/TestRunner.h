@@ -111,6 +111,7 @@ private:
     void runDenormals (DenormalResult&);
     void runNaN (NaNResult&);
     void runResponse (ResponseResult&);
+    void runDistortion (DistortionResult&);
 
     void denormalPass (DenormalRun&, bool flushToZero, std::vector<float>* keep,
                        const std::vector<float>* compareWith, juce::int64& firstDifference,

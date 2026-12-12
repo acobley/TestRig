@@ -10,6 +10,7 @@ tests it for three faults (and measures an effect's frequency response), with gr
 | **Denormals** | Plays a chord for 1 s (an effect: the same four pitches as sines), stops it, then renders 20 s of silence. Does it three times: host flush-to-zero off, off again, then on. Times every block and checks every sample. | The silent tail costs >1.5x more CPU with FTZ off than on. Warns if the output differs with FTZ on vs off (it computes with denormals and has no FTZ guard of its own), if it outputs denormal samples, or if it never reaches exact zero. |
 | **NaN / Inf** | Checks every output sample of every render, plus ~50 edge cases: 22.05-192 kHz, block sizes 1 to 8192 and random, a 0-sample block, a rate change mid-note, extreme MIDI (notes 0/127, all 128 notes, 200 retriggers, pitch bend, sustain, All Notes Off, every channel), reset() mid-note, and **every parameter at its minimum and maximum**. An effect gets 11 input signals instead of the MIDI cases (unless it takes MIDI): a 0 dBFS sine, +12 dBFS, a full-scale square, a tone at 0.45 x the sample rate, the Nyquist pattern, a sweep to Nyquist, a DC step, an impulse, white noise, denormal input, and a sine stopped dead, all at min, all at max and 8 random settings. | Any NaN or Inf anywhere. Warns if the output blows past +60 dBFS. |
 | **Response** (effects) | Feeds a 3 s log sine sweep (10 Hz to just under Nyquist, at the **FX input** level) through the effect at each ticked rate, deconvolves the output into an impulse response, and windows out the harmonic distortion. Graphs gain (dB) and phase against frequency per channel, with the reported latency taken out as a host would. | Fails on NaN/Inf in the sweep. Warns if there's no output, or if the output peaks *earlier* than the reported latency (a host would play it early). A peak later than the latency is reported, not failed: linear-phase EQs, delays and reverbs do that. |
+| **Distortion** | Plays one steady sine near the **Distortion** frequency (1 kHz by default) at the **FX input** level through an effect, placed on an odd bin of a 65536-point FFT (131072 above 50 kHz) as The Lab does, so every harmonic lands exactly on a bin; the bin is also chosen so harmonics folded back from above Nyquist land well clear of the harmonics. An instrument holds the note nearest that frequency (B5 for 1 kHz). Reports THD (every harmonic below Nyquist, as The Lab's THD), THD over H2-H10, THD+N (20 Hz-20 kHz) and H2-H10 in dB re the fundamental, measured on the left channel, each harmonic as the power in its window's main lobe. | Information (INFO), never a fail: a saturator is meant to add harmonics, and an instrument's harmonics are its sound. Warns only if nothing came out. A harmonic within 10 dB of the noise around it is marked `<`, an upper bound. |
 
 ## Build
 
@@ -109,6 +110,14 @@ macOS and Windows. On Windows, see [Windows](#windows).
 - **Response** (effects): gain in dB and phase in degrees against frequency
   (log), one line per sample rate. Pick the channel, smoothing (none, 1/12,
   1/6 or 1/3 octave) and whether to unwrap the phase. Hover for values.
+- **Distortion**: the output spectrum in dB re the fundamental on a log
+  20 Hz-20 kHz axis, 0 to -160 dB, as The Lab's Distortion view, with the
+  fundamental and H2-H10 marked (a hollow marker is at the noise floor) and
+  the median noise floor dashed. Pick the sample rate; hover for values. A
+  spike right beside a harmonic marker is not that harmonic: an aliased
+  harmonic, or (in a plug-in that resamples internally) an image around its
+  internal rate, which lands close to the harmonics when the tone is near
+  1 kHz. The marker reads the harmonic's own bin.
 
 The report names the processor the denormal CPU figures were measured on.
 **On Apple Silicon** denormal arithmetic is cheap in hardware, so the CPU
@@ -138,7 +147,7 @@ The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
 instrument or effect, name, maker, file), the folders searched and anything
 that failed; `--list --path <folder>` (repeatable) scans only those folders,
 VST3s only.
-`--only aliasing,denormals,nan,response` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--set "Name=0.5"` sets a
+`--only aliasing,denormals,nan,response,distortion` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--thd-hz 1000` and `--thd-level -6` set the distortion test's tone (default: `--level`). `--program "Telephone Line"` picks one of the plug-in's factory programs by name or number before testing (`--program list` prints them). `--set "Name=0.5"` sets a
 parameter (0-1) first, and the report ends with its value after the run. `--settle 1` is how long the message loop runs after the
 plug-in loads, before testing (see above). Both the CLI and the app take a
 `.vst3` or a `.component` path, or an Audio Unit identifier as the app's list

@@ -8,12 +8,18 @@
 //     --notes 36-108          note range for the aliasing sweep
 //     --step 1                semitones between swept notes
 //     --tail 20               seconds of silent tail in the denormal test
-//     --only aliasing,denormals,nan,response   (response: effects only)
+//     --only aliasing,denormals,nan,response,distortion   (response: effects only)
 //     --sweep 3               seconds of the frequency-response sweep
 //     --params 256            most parameters to try at their extremes
 //     --level -6              an effect's test-tone level, dBFS peak
+//     --thd-hz 1000           the distortion test's tone (moved to an odd FFT bin); an
+//                             instrument holds the note nearest it (B5, 988 Hz, for 1 kHz)
+//     --thd-level -6          the distortion tone's level, dBFS peak (default: --level)
+//     --program "Name"        choose one of the plug-in's factory programs (presets) by name
+//                             (or number, from 0) before any --set; --program list prints them
 //     --set "Name=0.5"        set a parameter (normalised 0-1) before testing; repeatable
-//     --csv <folder>          also write aliasing.csv, nan-cases.csv (and response.csv) there
+//     --csv <folder>          also write aliasing.csv, nan-cases.csv, distortion.csv,
+//                             distortion-spectrum.csv (and response.csv) there
 //     --settle 2              seconds to run the message loop after loading, before testing
 //                             (plug-ins that check a licence or load content asynchronously)
 //
@@ -97,7 +103,8 @@ int main (int argc, char* argv[])
     if (args.isEmpty() || args[0].startsWith ("-"))
     {
         std::cerr << "usage: TestRigCli <plugin.vst3|.component|AU id> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
-                     "                   [--tail 20] [--only aliasing,denormals,nan,response] [--sweep 3] [--params 256] [--level -6] [--set Name=0.5] [--csv folder] [--settle 2]\n"
+                     "                   [--tail 20] [--only aliasing,denormals,nan,response,distortion] [--sweep 3] [--params 256] [--level -6]\n"
+                     "                   [--thd-hz 1000] [--thd-level -6] [--program Name] [--set Name=0.5] [--csv folder] [--settle 2]\n"
                      "       TestRigCli --list [--path <folder>]...   list the plug-ins found (with --path: VST3s in those folders only)\n"
                      "       TestRigCli --version\n";
         return 2;
@@ -116,13 +123,16 @@ int main (int argc, char* argv[])
     if (auto v = value ("--step"); v.isNotEmpty())   s.noteStep = v.getIntValue();
     if (auto v = value ("--tail"); v.isNotEmpty())   s.denormalTailSeconds = v.getDoubleValue();
     if (auto v = value ("--params"); v.isNotEmpty()) s.maxParameters = v.getIntValue();
-    if (auto v = value ("--level"); v.isNotEmpty())  s.fxInputDb = v.getFloatValue();
+    if (auto v = value ("--level"); v.isNotEmpty())  s.fxInputDb = s.distortionDb = v.getFloatValue();
+    if (auto v = value ("--thd-hz"); v.isNotEmpty()) s.distortionHz = jlimit (20.0, 20000.0, v.getDoubleValue());
+    if (auto v = value ("--thd-level"); v.isNotEmpty()) s.distortionDb = jmin (0.0f, v.getFloatValue());
     if (auto v = value ("--only"); v.isNotEmpty())
     {
         s.runAliasing = v.contains ("alias");
         s.runDenormals = v.contains ("denormal");
         s.runNaN = v.containsIgnoreCase ("nan");
         s.runResponse = v.contains ("response");
+        s.runDistortion = v.contains ("distortion") || v.containsIgnoreCase ("thd");
     }
     if (auto v = value ("--sweep"); v.isNotEmpty())  s.sweepSeconds = jlimit (0.5, 30.0, v.getDoubleValue());
 
@@ -177,6 +187,24 @@ int main (int argc, char* argv[])
     if (const double settle = value ("--settle").isNotEmpty() ? value ("--settle").getDoubleValue() : defaultSettleSeconds; settle > 0)
         MessageManager::getInstance()->runDispatchLoopUntil ((int) (settle * 1000));
 
+    if (auto v = value ("--program"); v.isNotEmpty())
+    {
+        const int n = instance->getNumPrograms();
+        if (v == "list")
+        {
+            for (int i = 0; i < n; ++i) std::cout << i << "  " << instance->getProgramName (i) << "\n";
+            return 0;
+        }
+        int pick = -1;
+        for (int i = 0; i < n && pick < 0; ++i)
+            if (instance->getProgramName (i).trim().equalsIgnoreCase (v.trim())) pick = i;
+        if (pick < 0 && v.containsOnly ("0123456789") && v.getIntValue() < n) pick = v.getIntValue();
+        if (pick < 0) { std::cerr << "No program called " << v << " (" << n << " programs; --program list shows them)\n"; return 2; }
+        instance->setCurrentProgram (pick);
+        MessageManager::getInstance()->runDispatchLoopUntil (200);
+        std::cerr << "Program " << pick << ": " << instance->getProgramName (pick) << "\n";
+    }
+
     for (int i = 0; i < args.size() - 1; ++i)
     {
         if (args[i] != "--set") continue;
@@ -222,6 +250,11 @@ int main (int argc, char* argv[])
         dir.getChildFile ("settings.csv").replaceWithText (ReportText::settingsCsv (report));
         if (report.isEffect)
             dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (report));
+        if (report.distortion.verdict != Verdict::notRun)
+        {
+            dir.getChildFile ("distortion.csv").replaceWithText (ReportText::distortionCsv (report));
+            dir.getChildFile ("distortion-spectrum.csv").replaceWithText (ReportText::distortionSpectrumCsv (report));
+        }
         std::cerr << "CSV written to " << dir.getFullPathName() << "\n";
     }
 

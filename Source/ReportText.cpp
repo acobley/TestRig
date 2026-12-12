@@ -1,5 +1,6 @@
 #include "ReportText.h"
 #include "FreqResponse.h"
+#include "DistortionAnalysis.h"
 
 using namespace juce;
 
@@ -84,6 +85,60 @@ String make (const TestReport& r)
             s << "    " << f << "\n";
     }
 
+    if (r.distortion.verdict != Verdict::notRun)
+    {
+        s << "\nDistortion [" << verdictName (r.distortion.verdict) << "]  " << r.distortion.summary << "\n";
+        for (auto& f : r.distortion.findings)
+            s << "    " << f << "\n";
+    }
+
+    return s;
+}
+
+String distortionCsv (const TestReport& r)
+{
+    String s ("sample_rate,fft_size,note,input_hz,input_dbfs,f0_hz,fundamental_dbfs,thd_percent,thd_db,harmonics_counted,thd_h2_h10_percent,thd_h2_h10_db,"
+              "thdn_percent,thdn_db,even_db,odd_db,noise_floor_median_db");
+    for (int h = 2; h <= 10; ++h) s << ",h" << h << "_db";
+    for (int h = 2; h <= 10; ++h) s << ",h" << h << "_at_floor";
+    s << ",silent\n";
+
+    for (auto& d : r.distortion.rates)
+    {
+        s << d.sampleRate << "," << d.fftSize << "," << (d.note >= 0 ? MidiMessage::getMidiNoteName (d.note, true, true, 4) : String()) << ","
+          << (d.inputHz > 0 ? String (d.inputHz, 4) : String()) << "," << (d.inputHz > 0 ? String (d.inputDbfs, 2) : String()) << ","
+          << String (d.f0, 4) << "," << String (d.fundamentalDbfs, 3) << "," << String (d.thdPercent, 5) << "," << String (d.thdDb, 3) << ","
+          << d.harmonicsCounted << "," << String (d.thd10Percent, 5) << "," << String (d.thd10Db, 3) << ","
+          << String (d.thdnPercent, 5) << "," << String (d.thdnDb, 3) << "," << String (d.evenDb, 2) << "," << String (d.oddDb, 2) << ","
+          << String (d.noiseFloorDbc, 2);
+        for (int h = 2; h <= 10; ++h)
+        {
+            const DistortionHarmonic* x = nullptr;
+            for (auto& dh : d.harmonics) if (dh.h == h) x = &dh;
+            s << "," << (x != nullptr && ! x->aboveNyquist ? String (x->dbc, 3) : String());
+        }
+        for (int h = 2; h <= 10; ++h)
+        {
+            const DistortionHarmonic* x = nullptr;
+            for (auto& dh : d.harmonics) if (dh.h == h) x = &dh;
+            s << "," << (x != nullptr && x->atFloor ? "1" : "0");
+        }
+        s << "," << (d.silent ? "1" : "0") << "\n";
+    }
+    return s;
+}
+
+String distortionSpectrumCsv (const TestReport& r)
+{
+    String s ("sample_rate,hz,db_re_fundamental\n");
+    for (auto& d : r.distortion.rates)
+    {
+        const double bin = d.binHz();
+        if (bin <= 0) continue;
+        const int lo = (int) std::ceil (20.0 / bin), hi = jmin ((int) d.spectrumDb.size() - 1, (int) (jmin (20000.0, d.sampleRate / 2) / bin));
+        for (int k = lo; k <= hi; ++k)
+            s << d.sampleRate << "," << String (k * bin, 3) << "," << String (d.spectrumDb[(size_t) k], 2) << "\n";
+    }
     return s;
 }
 

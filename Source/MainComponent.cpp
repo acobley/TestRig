@@ -11,6 +11,7 @@ namespace
     const int stepChoices[] { 1, 2, 3, 4, 6, 12 };
     const int tailChoices[] { 10, 20, 30, 60 };
     const int levelChoices[] { -24, -18, -12, -6, -3, 0 };
+    const int thdHzChoices[] { 100, 500, 1000, 3000, 5000 };
 
     void dimLabel (Label& l, const String& text)
     {
@@ -145,11 +146,17 @@ MainComponent::MainComponent()
     levelBox.setTooltip ("Effects only: the level of the test tones and the response sweep fed in (a chord's tones share it). "
                          "Drive a saturator or compressor harder to see more of its aliasing.");
 
-    for (auto* c : { &blockBox, &lowNoteBox, &highNoteBox, &stepBox, &tailBox, &levelBox })
+    for (int hz : thdHzChoices) thdHzBox.addItem (hz >= 1000 ? String (hz / 1000) + " kHz" : String (hz) + " Hz", hz);
+    thdHzBox.setTooltip ("The distortion test's tone (an effect's, at the FX input level, moved to an odd FFT bin) "
+                         "or, for an instrument, the note nearest it (B5, 988 Hz, for 1 kHz)");
+
+    for (auto* c : { &blockBox, &lowNoteBox, &highNoteBox, &stepBox, &tailBox, &levelBox, &thdHzBox })
         addAndMakeVisible (c);
 
     responseToggle.setTooltip ("Effects only: sweep a sine through the effect and graph its frequency response (gain) and phase");
-    for (auto* t : { &aliasToggle, &denormalToggle, &nanToggle, &responseToggle })
+    distortionToggle.setTooltip ("Play one steady tone (an instrument: hold one note) and measure its harmonics re the fundamental: "
+                                 "THD, THD+N and H2..H10, as The Lab's Distortion view. Information, not pass/fail");
+    for (auto* t : { &aliasToggle, &denormalToggle, &nanToggle, &responseToggle, &distortionToggle })
     {
         t->onClick = [this] { updateButtons(); };
         addAndMakeVisible (t);
@@ -191,12 +198,13 @@ MainComponent::MainComponent()
     tabs.addTab ("Denormals", Theme::page, &denormalView, false);
     tabs.addTab ("NaN / Inf", Theme::page, &nanView, false);
     tabs.addTab ("Response", Theme::page, &responseView, false);
+    tabs.addTab ("Distortion", Theme::page, &distortionView, false);
     tabs.addTab ("Settings", Theme::page, &settingsView, false);
     tabs.addTab ("Log", Theme::page, &logView, false);
     addAndMakeVisible (tabs);
 
     summaryView.onOpenTab = [this] (int t) { tabs.setCurrentTabIndex (t); };
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &settingsView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &distortionView, &settingsView })
         v->setReport (nullptr);
 
     // scan when there's nothing known yet, and once after Audio Units were
@@ -344,6 +352,9 @@ TestSettings MainComponent::readSettings() const
     s.runDenormals = denormalToggle.getToggleState();
     s.runNaN = nanToggle.getToggleState();
     s.runResponse = responseToggle.getToggleState();
+    s.runDistortion = distortionToggle.getToggleState();
+    s.distortionHz = jmax (20, thdHzBox.getSelectedId());
+    s.distortionDb = s.fxInputDb;
     return s;
 }
 
@@ -365,6 +376,9 @@ void MainComponent::loadSettings()
     denormalToggle.setToggleState (p->getBoolValue ("denormals", true), dontSendNotification);
     nanToggle.setToggleState (p->getBoolValue ("nan", true), dontSendNotification);
     responseToggle.setToggleState (p->getBoolValue ("response", true), dontSendNotification);
+    distortionToggle.setToggleState (p->getBoolValue ("distortion", true), dontSendNotification);
+    thdHzBox.setSelectedId (p->getIntValue ("thdHz", 1000), dontSendNotification);
+    if (thdHzBox.getSelectedId() == 0) thdHzBox.setSelectedId (1000, dontSendNotification);
 }
 
 void MainComponent::saveSettings()
@@ -384,6 +398,8 @@ void MainComponent::saveSettings()
     p->setValue ("denormals", denormalToggle.getToggleState());
     p->setValue ("nan", nanToggle.getToggleState());
     p->setValue ("response", responseToggle.getToggleState());
+    p->setValue ("distortion", distortionToggle.getToggleState());
+    p->setValue ("thdHz", thdHzBox.getSelectedId());
     p->saveIfNeeded();
 }
 
@@ -398,7 +414,7 @@ void MainComponent::updateButtons()
 {
     const bool running = run != nullptr;
     const bool anyTest = aliasToggle.getToggleState() || denormalToggle.getToggleState() || nanToggle.getToggleState()
-                      || (responseToggle.getToggleState() && ! description.isInstrument);
+                      || distortionToggle.getToggleState() || (responseToggle.getToggleState() && ! description.isInstrument);
     bool anyRate = false;
     for (auto* b : rateButtons) anyRate = anyRate || b->getToggleState();
 
@@ -411,7 +427,8 @@ void MainComponent::updateButtons()
     picker->setEnabled (! running);
 
     for (Component* c : { (Component*) &blockBox, (Component*) &lowNoteBox, (Component*) &highNoteBox, (Component*) &stepBox,
-                          (Component*) &tailBox, (Component*) &levelBox, (Component*) &aliasToggle, (Component*) &denormalToggle, (Component*) &nanToggle, (Component*) &responseToggle })
+                          (Component*) &tailBox, (Component*) &levelBox, (Component*) &thdHzBox, (Component*) &aliasToggle, (Component*) &denormalToggle, (Component*) &nanToggle,
+                          (Component*) &responseToggle, (Component*) &distortionToggle })
         c->setEnabled (! running);
     for (auto* b : rateButtons) b->setEnabled (! running);
 }
@@ -460,7 +477,7 @@ void MainComponent::finishRun()
     run.reset();
     progress = 1.0;
 
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &settingsView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &distortionView, &settingsView })
         v->setReport (lastReport);
 
     const auto v = lastReport->overall();
@@ -518,6 +535,11 @@ void MainComponent::exportTo (File parent)
     dir.getChildFile ("settings.csv").replaceWithText (ReportText::settingsCsv (*lastReport));
     if (lastReport->isEffect)
         dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (*lastReport));
+    if (lastReport->distortion.verdict != Verdict::notRun)
+    {
+        dir.getChildFile ("distortion.csv").replaceWithText (ReportText::distortionCsv (*lastReport));
+        dir.getChildFile ("distortion-spectrum.csv").replaceWithText (ReportText::distortionSpectrumCsv (*lastReport));
+    }
     dir.getChildFile ("log.txt").replaceWithText (logView.getText());
     savePdf (dir.getChildFile ("report.pdf"));
 
@@ -528,10 +550,11 @@ void MainComponent::exportTo (File parent)
     }
 
     const int current = tabs.getCurrentTabIndex();
-    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png", "5-response.png", "6-settings.png" };
-    for (int i = 0; i < 6; ++i)
+    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png", "5-response.png", "6-distortion.png", "7-settings.png" };
+    for (int i = 0; i < 7; ++i)
     {
         if (i == 4 && ! lastReport->isEffect) continue;
+        if (i == 5 && lastReport->distortion.verdict == Verdict::notRun) continue;
         tabs.setCurrentTabIndex (i);
         if (auto* c = tabs.getCurrentContentComponent())
         {
@@ -583,7 +606,7 @@ bool MainComponent::savePdf (const File& file)
 
     // Each tab drawn at a fixed size, so the PDF looks the same whatever
     // the window's size, at 2x for sharpness. Tab indices as in the
-    // constructor: 0 summary, 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response.
+    // constructor: 0 summary, 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 distortion.
     struct Tab { int index; String title; const Verdict verdict; String summary; bool ran; };
     const Tab list[] {
         { 0, "Summary",            r.overall(),         {},                   r.error.isEmpty() },
@@ -591,6 +614,7 @@ bool MainComponent::savePdf (const File& file)
         { 2, "Denormals",          r.denormals.verdict, r.denormals.summary,  r.denormals.verdict != Verdict::notRun },
         { 3, "NaN / Inf",          r.nan.verdict,       r.nan.summary,        r.nan.verdict != Verdict::notRun },
         { 4, "Frequency response", r.response.verdict,  r.response.summary,   r.isEffect && r.response.verdict != Verdict::notRun },
+        { 5, "Distortion",         r.distortion.verdict, r.distortion.summary, r.distortion.verdict != Verdict::notRun },
     };
 
     const Rectangle<int> size (0, 0, 1500, 920);
@@ -700,7 +724,7 @@ void MainComponent::resized()
     left.removeFromBottom (10);
 
     const int rowH = 26, labelW = 92;
-    auto settings = left.removeFromBottom (rowH * 8 + 30);
+    auto settings = left.removeFromBottom (rowH * 9 + 30);
     settingsTitle.setBounds (settings.removeFromTop (26));
 
     auto line = settings.removeFromTop (rowH);
@@ -741,6 +765,11 @@ void MainComponent::resized()
     line.removeFromLeft (labelW);
     nanToggle.setBounds (line.removeFromLeft (tw));
     responseToggle.setBounds (line);
+
+    line = settings.removeFromTop (rowH);
+    line.removeFromLeft (labelW);
+    distortionToggle.setBounds (line.removeFromLeft (tw));
+    thdHzBox.setBounds (line.removeFromLeft (90).reduced (0, 2));
 
     left.removeFromBottom (10);
     picker->setBounds (left);

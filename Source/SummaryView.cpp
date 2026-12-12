@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "DistortionAnalysis.h"
 
 using namespace juce;
 
@@ -48,9 +49,9 @@ public:
     {
         for (int i = 0; i < numCards; ++i)
             if (cards[i].contains (e.position) && owner.onOpenTab)
-                owner.onOpenTab (i + 1);
+                owner.onOpenTab (cardTab[i]);
         if (settingsLine.contains (e.position) && owner.onOpenTab)
-            owner.onOpenTab (5);
+            owner.onOpenTab (6);
     }
 
     /** The whole card, uncut, wherever the mouse is over one. */
@@ -71,16 +72,18 @@ public:
 
 private:
     SummaryView& owner;
-    Rectangle<float> cards[4];
+    static constexpr int maxCards = 5;
+    Rectangle<float> cards[maxCards];
+    int cardTab[maxCards] {};         // the results tab each card opens
     Rectangle<float> settingsLine;
-    String tips[4], settingsTip;
+    String tips[maxCards], settingsTip;
     int numCards = 0;
     int hover = -1;
     bool compact = false;   // two across: the cards are wide, so drop the tall fixed blocks and fit the text
 
     float summaryMin() const { return compact ? 56.0f : summaryMinH; }
 
-    struct Card { String title, question; Verdict v; String summary; StringArray lines; };
+    struct Card { String title, question; Verdict v; String summary; StringArray lines; int tab = 0; };
 
     static TextLayout wrapped (const String& text, const Font& f, Colour colour, float width)
     {
@@ -272,9 +275,9 @@ private:
 
     r.removeFromTop (18);
 
-    // Three cards, four for an effect
-    Card c[4];
-    numCards = rp->isEffect ? 4 : 3;
+    // Aliasing, Denormals, NaN/Inf, Response (effects) and Distortion
+    Card c[maxCards];
+    numCards = 0;
 
     c[0] = { "Aliasing", rp->isEffect ? "Does the effect add energy that isn't a harmonic of the input tone?"
                                           : "Does the instrument make energy that isn't a harmonic of the note?", rp->aliasing.verdict, rp->aliasing.summary, {} };
@@ -322,10 +325,46 @@ private:
         }
     }
 
+    {
+        auto& dt = rp->distortion;
+        c[4] = { "Distortion", rp->isEffect ? "How much harmonic distortion does it add to a pure tone?"
+                                            : "How rich in harmonics is the note it plays? Information, not pass/fail.",
+                 dt.verdict, dt.summary, {} };
+        for (auto& dr : dt.rates)
+        {
+            if (dr.silent) { c[4].lines.add (String (dr.sampleRate / 1000.0, 1) + " kHz:  silent"); continue; }
+            c[4].lines.add (String (dr.sampleRate / 1000.0, 1) + " kHz:  THD " + DistortionAnalysis::percentText (dr.thdPercent)
+                            + " (" + String (dr.thdDb, 1) + " dB)");
+        }
+        if (! dt.rates.empty() && ! dt.rates[0].silent)
+        {
+            String hs;
+            for (auto& h : dt.rates[0].harmonics)
+                if (h.h <= 4 && ! h.aboveNyquist) hs << (hs.isEmpty() ? "" : "  ") << "H" << h.h << " " << (h.atFloor ? "<" : "") << String (h.dbc, 1);
+            c[4].lines.add (hs + " dB");
+        }
+    }
+
+    // the cards shown, in order, and the tab each opens
+    {
+        Card shown[maxCards];
+        const int tabOf[] { 1, 2, 3, 4, 5 };
+        for (int i = 0; i < maxCards; ++i)
+        {
+            if (i == 3 && ! rp->isEffect) continue;
+            shown[numCards] = c[i];
+            shown[numCards].tab = tabOf[i];
+            ++numCards;
+        }
+        for (int i = 0; i < numCards; ++i) { c[i] = shown[i]; if (! measuring) cardTab[i] = c[i].tab; }
+    }
+
+    // All across while each card gets minCardWidth, else three, else two
     const float gap = 16.0f;
+    const auto fits = [&] (int n) { return (r.getWidth() - (float) (n - 1) * gap) / (float) n >= minCardWidth; };
     int cols = numCards;
-    if ((r.getWidth() - (float) (cols - 1) * gap) / (float) cols < minCardWidth)
-        cols = 2;
+    if (! fits (cols))
+        cols = numCards > 3 && fits (3) ? 3 : 2;
     compact = cols < numCards;
     const float w = (r.getWidth() - (float) (cols - 1) * gap) / (float) cols;
 

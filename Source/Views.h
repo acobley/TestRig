@@ -25,7 +25,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 settings
+    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 distortion, 6 settings
 
 private:
     class Content;
@@ -143,6 +143,31 @@ private:
     double topHz() const;
     Theme::PlotArea magPlot() const;
     Theme::PlotArea phasePlot() const;
+};
+
+//==============================================================================
+/** Harmonic distortion of one tone, drawn like The Lab's Distortion view:
+    the spectrum in dB re the fundamental, log 20 Hz..20 kHz, H2..H10 marked. */
+class DistortionView final : public ReportView
+{
+public:
+    DistortionView();
+    void setReport (std::shared_ptr<const TestReport>) override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    std::shared_ptr<const TestReport> report;
+    juce::Label rateLabel;
+    juce::ComboBox rateBox;
+    juce::Rectangle<float> findingsArea, barArea, plotArea;
+    juce::Point<float> mouse { -1, -1 };
+
+    const DistortionRate* rate() const;
+    Theme::PlotArea plot() const;
+    juce::StringArray shownFindings() const;   // the selected rate's, and the notes for all
 };
 
 //==============================================================================

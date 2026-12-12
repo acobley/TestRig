@@ -87,6 +87,7 @@ endif()
 set(ENGINE_SOURCES
     Source/TestRunner.cpp
     Source/HarmonicAnalysis.cpp
+    Source/DistortionAnalysis.cpp
     Source/FreqResponse.cpp
     Source/ReportText.cpp
     Source/PluginScan.cpp
@@ -149,6 +150,7 @@ target_sources(TestRig PRIVATE
     Source/DenormalView.cpp
     Source/NaNView.cpp
     Source/ResponseView.cpp
+    Source/DistortionView.cpp
     Source/SettingsView.cpp
     Source/PdfWriter.cpp
     Source/ReportPdf.cpp
@@ -198,7 +200,7 @@ endif()
 # Unit tests of the analysis, on synthetic signals
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigAnalysisTests PRODUCT_NAME "TestRigAnalysisTests")
-target_sources(TestRigAnalysisTests PRIVATE Source/HarmonicAnalysis.cpp Source/FreqResponse.cpp tests/AnalysisTests.cpp)
+target_sources(TestRigAnalysisTests PRIVATE Source/HarmonicAnalysis.cpp Source/DistortionAnalysis.cpp Source/FreqResponse.cpp tests/AnalysisTests.cpp)
 target_compile_definitions(TestRigAnalysisTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(TestRigAnalysisTests PRIVATE
     juce::juce_audio_processors

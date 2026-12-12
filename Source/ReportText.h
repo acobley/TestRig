@@ -17,6 +17,12 @@ namespace ReportText
     /** Effects: one CSV row per sample rate and frequency, gain and phase per channel. */
     juce::String responseCsv (const TestReport&);
 
+    /** One CSV row per sample rate: THD, THD+N and H2..H10 in dB re the fundamental. */
+    juce::String distortionCsv (const TestReport&);
+
+    /** The distortion test's spectrum, dB re the fundamental, per bin 20 Hz..20 kHz (or Nyquist). */
+    juce::String distortionSpectrumCsv (const TestReport&);
+
     /** The plug-in's settings as tested: the changed parameters, then a count of the rest. */
     juce::String settingsText (const PluginSettings&);
 

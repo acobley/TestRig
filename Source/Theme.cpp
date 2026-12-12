@@ -9,6 +9,7 @@ Colour verdictColour (Verdict v)
 {
     switch (v)
     {
+        case Verdict::info: return series[0];
         case Verdict::pass: return good;
         case Verdict::warn: return warning;
         case Verdict::fail: return critical;
@@ -21,6 +22,7 @@ String verdictIcon (Verdict v)
 {
     switch (v)
     {
+        case Verdict::info: return "i";
         case Verdict::pass: return String (CharPointer_UTF8 ("\xe2\x9c\x93"));   // check mark
         case Verdict::warn: return "!";
         case Verdict::fail: return String (CharPointer_UTF8 ("\xe2\x9c\x95"));   // multiplication x

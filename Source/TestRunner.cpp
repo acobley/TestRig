@@ -1,6 +1,7 @@
 #include "TestRunner.h"
 #include "HarmonicAnalysis.h"
 #include "FreqResponse.h"
+#include "DistortionAnalysis.h"
 #include <algorithm>
 #include <random>
 
@@ -429,7 +430,8 @@ void TestRunner::run (TestReport& report)
     const double weightD = settings.runDenormals ? 0.2 : 0.0;
     const double weightN = settings.runNaN ? 0.3 : 0.0;
     const double weightR = doResponse ? 0.1 : 0.0;
-    const double totalWeight = jmax (0.001, weightA + weightD + weightN + weightR);
+    const double weightT = settings.runDistortion ? 0.08 : 0.0;
+    const double totalWeight = jmax (0.001, weightA + weightD + weightN + weightR + weightT);
 
     const auto startTest = [this]
     {
@@ -470,6 +472,14 @@ void TestRunner::run (TestReport& report)
             progressBase = (weightA + weightD + weightN) / totalWeight; progressSpan = weightR / totalWeight;
             startTest();
             runResponse (report.response);
+        }
+
+        if (settings.runDistortion)
+        {
+            phase = "Distortion";
+            progressBase = (weightA + weightD + weightN + weightR) / totalWeight; progressSpan = weightT / totalWeight;
+            startTest();
+            runDistortion (report.distortion);
         }
     }
     catch (const Stopped&)
@@ -1407,4 +1417,129 @@ void TestRunner::runResponse (ResponseResult& result)
 
     result.verdict = verdict;
     log ("Frequency response: " + verdictName (verdict) + ". " + result.summary);
+}
+
+//==============================================================================
+//  Distortion: one steady tone (or held note), its harmonics re the fundamental
+//==============================================================================
+void TestRunner::runDistortion (DistortionResult& result)
+{
+    const int note = jlimit (12, 120, roundToInt (69.0 + 12.0 * std::log2 (jmax (20.0, settings.distortionHz) / 440.0)));
+    const float levelDb = jmin (0.0f, settings.distortionDb);
+    int done = 0;
+
+    for (double sr : settings.sampleRates)
+    {
+        const int order = DistortionAnalysis::fftOrderFor (sr);
+        const double hz = isEffect ? DistortionAnalysis::coherentToneHz (settings.distortionHz, sr, order)
+                                   : HarmonicAnalysis::noteHz (note);
+        const String what = isEffect ? String (hz, 2) + " Hz tone at " + String (levelDb, 1) + " dBFS"
+                                     : noteName (note) + " (" + String (hz, 1) + " Hz)";
+
+        restoreState();
+        prepare (sr, settings.blockSize);
+        plugin.reset();
+        setProgress ((double) done / (double) settings.sampleRates.size(), rateName (sr) + ", " + what);
+        log ("Distortion at " + rateName (sr) + ": " + what + ", FFT " + String (1 << order)
+             + " (" + String (sr / (1 << order), 3) + " Hz bins), left channel");
+
+        noteSighting ("Distortion test, start-up silence at " + rateName (sr), render ((int64) (0.2 * sr), Events{}, settings.blockSize));
+
+        // a second to settle (an envelope, a compressor's attack, an adaptive
+        // plug-in finding its level), past any latency, then the capture
+        const int64 preroll = (int64) (1.0 * sr) + jmax (0, plugin.getLatencySamples());
+        const int capture = HarmonicAnalysis::samplesNeeded (order, DistortionAnalysis::frames);
+        const int64 total = preroll + capture;
+
+        Script script;
+        if (isEffect)
+            script.input = tones ({ hz }, Decibels::decibelsToGain (levelDb), 0, total);
+        else
+            script.events = { { 0, MidiMessage::noteOn (1, note, (uint8) settings.velocity) },
+                              { total, MidiMessage::noteOff (1, note) } };
+
+        std::vector<float> left;
+        left.reserve ((size_t) capture);
+        auto tally = render (total, script, settings.blockSize,
+                             [&] (int64 pos, const float* const* out, int, int n, double)
+                             {
+                                 for (int i = 0; i < n; ++i)
+                                     if (pos + i >= preroll)
+                                     {
+                                         const float x = out[0][i];
+                                         left.push_back (SampleCheck::classify (x) == SampleCheck::Kind::normal
+                                                         || x == 0.0f ? x : 0.0f);
+                                     }
+                             });
+        noteSighting ("Distortion test, " + what + " at " + rateName (sr), tally);
+
+        render (settings.blockSize, isEffect ? Events{} : Events { { 0, MidiMessage::noteOff (1, note) } }, settings.blockSize);
+        plugin.reset();
+
+        auto d = DistortionAnalysis::analyse (HarmonicAnalysis::powerSpectrum ({ left }, sr, order), hz, isEffect);
+        d.note = isEffect ? -1 : note;
+        d.inputHz = isEffect ? hz : 0.0;
+        d.inputDbfs = isEffect ? levelDb : -200.0f;
+        result.rates.push_back (std::move (d));
+        ++done;
+    }
+
+    const DistortionRate* first = nullptr;
+    for (auto& r : result.rates) if (! r.silent) { first = &r; break; }
+
+    if (first == nullptr)
+    {
+        result.verdict = Verdict::warn;
+        result.summary = String (isEffect ? "No tone came out" : "The note made no sound") + " (quieter than -90 dBFS), so no distortion could be measured.";
+        log ("Distortion: " + result.summary);
+        return;
+    }
+
+    // Information, not a verdict: a saturator is meant to add harmonics, and
+    // an instrument's harmonics are its sound
+    result.verdict = Verdict::info;
+
+    const auto ladder = [] (const DistortionRate& r, int upTo)
+    {
+        StringArray parts;
+        for (auto& h : r.harmonics)
+            if (h.h <= upTo && ! h.aboveNyquist)
+                parts.add ("H" + String (h.h) + " " + (h.atFloor ? "<" : "") + String (h.dbc, 1));
+        return parts.joinIntoString (", ");
+    };
+
+    result.summary = "THD " + DistortionAnalysis::percentText (first->thdPercent) + " (" + String (first->thdDb, 1) + " dB) "
+                   + (isEffect ? "on a " + String (first->inputHz, 2) + " Hz tone at " + String (first->inputDbfs, 1) + " dBFS"
+                               : "on " + noteName (first->note) + " (" + String (first->f0, 1) + " Hz)")
+                   + " at " + rateName (first->sampleRate) + "; " + ladder (*first, 3) + " dB re fundamental. "
+                   + (isEffect ? "Information, not judged: a saturator is meant to add harmonics, a clean processor isn't."
+                               : "This is the oscillator's own harmonic content: information, not pass/fail.");
+
+    for (auto& r : result.rates)
+    {
+        if (r.silent) { result.findings.add (rateName (r.sampleRate) + ": silent"); continue; }
+        result.findings.add (rateName (r.sampleRate) + ": " + (isEffect ? String (r.inputHz, 2) + " Hz at " + String (r.inputDbfs, 1) + " dBFS in, "
+                                                                         : noteName (r.note) + ", f0 " + String (r.f0, 2) + " Hz, ")
+                             + "fundamental " + String (r.fundamentalDbfs, 1) + " dBFS out");
+        result.findings.add ("    THD " + DistortionAnalysis::percentText (r.thdPercent)
+                             + " (" + String (r.thdDb, 1) + " dB, " + String (r.harmonicsCounted) + " harmonics to Nyquist), H2-H10 "
+                             + DistortionAnalysis::percentText (r.thd10Percent) + " (" + String (r.thd10Db, 1) + " dB), THD+N "
+                             + DistortionAnalysis::percentText (r.thdnPercent) + " (" + String (r.thdnDb, 1) + " dB)");
+        result.findings.add ("    " + ladder (r, 10) + " dB re fundamental;  noise floor " + String (r.noiseFloorDbc, 1) + " dB (median bin)");
+        if (r.thdDb > -100.0f)
+        {
+            const float diff = r.evenDb - r.oddDb;
+            result.findings.add ("    even " + String (r.evenDb, 1) + " dB, odd " + String (r.oddDb, 1) + " dB: "
+                                 + (diff > 6.0f ? "even-dominant (an asymmetric curve, tube or tape-like)"
+                                    : diff < -6.0f ? "odd-dominant (a symmetric curve, clipper or transistor-like)"
+                                                   : "even and odd alike"));
+        }
+    }
+    bool anyFloor = false;
+    for (auto& r : result.rates) for (auto& h : r.harmonics) anyFloor = anyFloor || h.atFloor;
+    if (anyFloor)
+        result.findings.add ("A harmonic marked < is within 10 dB of the noise around it: an upper bound, not a reading.");
+
+    log ("Distortion: " + result.summary);
+    for (auto& f : result.findings) log ("  " + f);
 }

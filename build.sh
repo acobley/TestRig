@@ -133,6 +133,16 @@ if [ "$TEST" = 1 ]; then
 	echo "== FaultyFX honest, Tone at 0.5 (a 632 Hz low-pass): should PASS =="
 	"$CLI" "$FAULTYFX" --only response --set "Drive=0" --set "Denormal trap=0" --set "Latency lie=0" --set "Tone=0.5" | grep -E "^Response  \[PASS\]"
 	echo
+	echo "== FaultyFX distortion: Drive's clipper reads heavy odd-harmonic THD, reported as INFO, not a fail =="
+	out=$("$CLI" "$FAULTYFX" --only distortion --rates 44100)
+	echo "$out" | grep -E "^Distortion \[INFO\]  THD [0-9]{2}\.[0-9] %"
+	echo "$out" | grep -F "odd-dominant"
+	echo "$out" | grep -E "^OVERALL: INFO"
+
+	echo
+	echo "== FaultyFX with Drive off: a clean path reads THD below -120 dB =="
+	"$CLI" "$FAULTYFX" --only distortion --rates 44100 --set "Drive=0" | grep -E "^Distortion \[INFO\]  THD .* \(-1[2-9][0-9]\.[0-9] dB\)"
+	echo
 	echo "All good."
 fi
 
