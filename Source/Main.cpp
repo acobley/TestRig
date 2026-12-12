@@ -29,7 +29,7 @@ public:
     void systemRequestedQuit() override                    { quit(); }
 
     //==========================================================================
-    /** The menus: Edit > Copy and Copy Full Report (MainComponent's
+    /** The menus: Edit > Copy, Copy Full Report and Select All (MainComponent's
         commands, with their shortcuts), and Help > About TestRig. On macOS
         the app menu has About TestRig too (the Mac convention); on Windows
         the menu bar is in the window, above the content. */
@@ -48,6 +48,8 @@ public:
             {
                 m.addCommandItem (commands, MainComponent::copyCommand);
                 m.addCommandItem (commands, MainComponent::copyFullReportCommand);
+                m.addSeparator();
+                m.addCommandItem (commands, MainComponent::selectAllCommand);
             }
             else if (index == 1)
             {

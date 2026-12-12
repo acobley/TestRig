@@ -594,6 +594,7 @@ void MainComponent::exportTo (File parent)
     savePdf (dir.getChildFile ("report.pdf"));
 
     {
+        SelectableText::NoSelectionDrawn plain;
         auto img = createComponentSnapshot (getLocalBounds(), true, 1.0f);
         FileOutputStream out (dir.getChildFile ("0-window.png"));
         if (out.openedOk()) { out.setPosition (0); out.truncate(); PNGImageFormat().writeImageToStream (img, out); }
@@ -608,6 +609,7 @@ void MainComponent::exportTo (File parent)
         tabs.setCurrentTabIndex (i);
         if (auto* c = tabs.getCurrentContentComponent())
         {
+            SelectableText::NoSelectionDrawn plain;
             auto img = c->createComponentSnapshot (c->getLocalBounds(), true, 2.0f);
             FileOutputStream out (dir.getChildFile (names[i]));
             if (out.openedOk())
@@ -679,6 +681,7 @@ bool MainComponent::savePdf (const File& file)
             // the summary's cards are short: no need for a page of empty space under them
             const auto area = t.index == 0 ? size.withHeight (560) : size;
             c->setBounds (area);
+            SelectableText::NoSelectionDrawn plain;
             pages.push_back ({ t.title, t.verdict, t.summary, c->createComponentSnapshot (area, true, 2.0f) });
         }
     }
@@ -866,7 +869,7 @@ String MainComponent::currentTabName() const
 
 void MainComponent::getAllCommands (Array<CommandID>& ids)
 {
-    ids.addArray ({ copyCommand, copyFullReportCommand });
+    ids.addArray ({ copyCommand, copyFullReportCommand, selectAllCommand });
 }
 
 void MainComponent::getCommandInfo (CommandID id, ApplicationCommandInfo& info)
@@ -882,6 +885,18 @@ void MainComponent::getCommandInfo (CommandID id, ApplicationCommandInfo& info)
         info.addDefaultKeypress ('c', ModifierKeys::commandModifier | ModifierKeys::shiftModifier);
         info.setActive (lastReport != nullptr);
     }
+    else if (id == selectAllCommand)
+    {
+        info.setInfo ("Select All", "Select all of the current tab's text", "Edit", 0);
+        info.addDefaultKeypress ('a', ModifierKeys::commandModifier);
+    }
+}
+
+/** The drawn text selected (dragged over) in the tab showing, if any. */
+static SelectableText* shownSelection()
+{
+    auto* s = SelectableText::getActive();
+    return s != nullptr && s->hasSelection() && s->getOwner().isShowing() ? s : nullptr;
 }
 
 bool MainComponent::perform (const InvocationInfo& info)
@@ -895,7 +910,30 @@ bool MainComponent::perform (const InvocationInfo& info)
                 ed->copy();
                 return true;
             }
+        // then drawn text dragged over in a results tab
+        if (auto* sel = shownSelection())
+        {
+            copyToClipboard (sel->getSelectedText());
+            return true;
+        }
         copyToClipboard (currentTabText());
+        return true;
+    }
+    if (info.commandID == selectAllCommand)
+    {
+        if (auto* ed = dynamic_cast<TextEditor*> (Component::getCurrentlyFocusedComponent()))
+        {
+            ed->selectAll();
+            return true;
+        }
+        auto* c = tabs.getCurrentContentComponent();
+        if (c == &logView)
+        {
+            logView.grabKeyboardFocus();
+            logView.selectAll();
+        }
+        else if (auto* v = dynamic_cast<ReportView*> (c))
+            v->selectAllText();
         return true;
     }
     if (info.commandID == copyFullReportCommand)
@@ -927,6 +965,11 @@ void MainComponent::mouseDown (const MouseEvent& e)
 void MainComponent::showCopyMenu (ReportView& view, Point<int> p)
 {
     PopupMenu m;
+    if (auto* sel = shownSelection(); sel != nullptr && (&sel->getOwner() == &view || view.isParentOf (&sel->getOwner())))
+    {
+        m.addItem ("Copy selection", [t = sel->getSelectedText()] { copyToClipboard (t); });
+        m.addSeparator();
+    }
     const auto spot = view.textAt (p);
     if (spot.text.isNotEmpty())
         m.addItem (spot.label, [t = spot.text] { copyToClipboard (t); });

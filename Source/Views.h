@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Theme.h"
+#include "SelectableText.h"
 #include <memory>
 
 //==============================================================================
@@ -20,7 +21,14 @@ public:
     struct TextSpot { juce::String label, text; };
     virtual TextSpot textAt (juce::Point<int> p) const;
 
+    /** The tab's drawn text that a drag selects (Edit > Select All selects it all). */
+    virtual SelectableText& selectableText() { return textSel; }
+    virtual void selectAllText() { selectableText().selectAll(); }
+
 protected:
+    /** The text this view draws itself: paint() opens a SelectableText::Scope on it. */
+    SelectableText textSel { *this };
+
     void paintEmpty (juce::Graphics&, const juce::String& what) const;
 
     /** What each drawn line says, and where: paint() clears it and notes each
@@ -42,6 +50,7 @@ public:
     void setReport (std::shared_ptr<const TestReport>) override;
     juce::String copyText() const override;
     TextSpot textAt (juce::Point<int>) const override;
+    SelectableText& selectableText() override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -128,6 +137,7 @@ public:
     void setReport (std::shared_ptr<const TestReport>) override;
     juce::String copyText() const override;
     TextSpot textAt (juce::Point<int>) const override;
+    SelectableText& selectableText() override;   // the cases (the header line has its own)
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -207,8 +217,14 @@ public:
     void setReport (std::shared_ptr<const TestReport>) override;
     juce::String copyText() const override;
     TextSpot textAt (juce::Point<int>) const override;
+    void selectAllText() override;   // every row shown
     void paint (juce::Graphics&) override;
     void resized() override;
+
+    // a drag down the list selects the rows it passes over
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
     std::shared_ptr<const TestReport> report;
@@ -216,6 +232,8 @@ private:
     juce::ToggleButton changedOnly { "Changed only" };
     juce::TextEditor search;
     juce::ListBox list { {}, this };
+    int dragFromRow = -1, dragToRow = -1;
+    int rowAt (const juce::MouseEvent&);
 
     void refilter();
     int getNumRows() override { return (int) shown.size(); }

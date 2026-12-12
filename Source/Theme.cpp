@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "SelectableText.h"
 
 using namespace juce;
 
@@ -64,7 +65,7 @@ void drawBadge (Graphics& g, Rectangle<float> r, Verdict v, float textHeight)
     g.fillRoundedRectangle (r, 4.0f);
     g.setColour (v == Verdict::notRun ? inkDim : inkOn (c));
     g.setFont (font (textHeight, true));
-    g.drawText (verdictIcon (v) + "  " + verdictName (v), r, Justification::centred);
+    SelectableText::drawText (g, verdictIcon (v) + "  " + verdictName (v), r, Justification::centred);
 }
 
 std::vector<double> niceTicks (double lo, double hi, int count)
@@ -132,7 +133,7 @@ void PlotArea::drawGrid (Graphics& g, const std::vector<double>& xTicks, const s
         g.setColour (grid);
         g.drawHorizontalLine (roundToInt (py), r.getX(), r.getRight());
         g.setColour (inkDim);
-        g.drawText (yLabel (y), Rectangle<float> (r.getX() - 56, py - 7, 50, 14), Justification::centredRight);
+        SelectableText::drawText (g, yLabel (y), Rectangle<float> (r.getX() - 56, py - 7, 50, 14), Justification::centredRight);
     }
 
     for (double x : xTicks)
@@ -142,11 +143,11 @@ void PlotArea::drawGrid (Graphics& g, const std::vector<double>& xTicks, const s
         g.setColour (grid);
         g.drawVerticalLine (roundToInt (px), r.getY(), r.getBottom());
         g.setColour (inkDim);
-        g.drawText (xLabel (x), Rectangle<float> (px - 40, r.getBottom() + 3, 80, 14), Justification::centredTop);
+        SelectableText::drawText (g, xLabel (x), Rectangle<float> (px - 40, r.getBottom() + 3, 80, 14), Justification::centredTop);
     }
 
     g.setColour (inkDim);
-    g.drawText (xTitle, Rectangle<float> (r.getX(), r.getBottom() + 17, r.getWidth(), 15), Justification::centred);
+    SelectableText::drawText (g, xTitle, Rectangle<float> (r.getX(), r.getBottom() + 17, r.getWidth(), 15), Justification::centred);
 
     if (yTitle.isNotEmpty())
     {
@@ -196,7 +197,7 @@ void drawLegend (Graphics& g, Rectangle<float> r, const std::vector<std::pair<Co
         g.fillRoundedRectangle (x, r.getCentreY() - 1.5f, 14.0f, 3.0f, 1.5f);
         g.setColour (inkDim);
         const float w = GlyphArrangement::getStringWidth (g.getCurrentFont(), name);
-        g.drawText (name, Rectangle<float> (x + 19, r.getY(), w + 4, r.getHeight()), Justification::centredLeft);
+        SelectableText::drawText (g, name, Rectangle<float> (x + 19, r.getY(), w + 4, r.getHeight()), Justification::centredLeft);
         x += 19 + w + 18;
     }
 }

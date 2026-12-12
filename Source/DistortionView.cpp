@@ -35,6 +35,7 @@ DistortionView::DistortionView()
 void DistortionView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = std::move (r);
+    textSel.clear();
     rateBox.clear (dontSendNotification);
     if (report != nullptr)
         for (size_t i = 0; i < report->distortion.rates.size(); ++i)
@@ -103,6 +104,7 @@ Theme::PlotArea DistortionView::plot() const
 
 void DistortionView::paint (Graphics& g)
 {
+    SelectableText::Scope textScope (textSel, g);
     if (report == nullptr)                               { paintEmpty (g, "No results yet."); return; }
     if (report->distortion.verdict == Verdict::notRun)   { paintEmpty (g, "The distortion test wasn't run."); return; }
 
@@ -121,11 +123,11 @@ void DistortionView::paint (Graphics& g)
             : "One held note near " + String (roundToInt (report->settings.distortionHz)) + " Hz, left channel: for an instrument this is the oscillator's own "
                 "harmonic content, information rather than pass/fail.";
         noteText (r.withHeight (22), in);
-        g.drawFittedText (in, r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.75f);
+        SelectableText::drawFittedText (g, in, r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.75f);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (13.0f));
         noteText (r.withHeight (22), "dB re fundamental (0 dB). THD counts every harmonic below Nyquist, as The Lab's; a saturator is meant to add them, so this is information, not a verdict.");
-        g.drawFittedText ("dB re fundamental (0 dB). THD counts every harmonic below Nyquist, as The Lab's; a saturator is meant to add them, so this is information, not a verdict.",
+        SelectableText::drawFittedText (g, "dB re fundamental (0 dB). THD counts every harmonic below Nyquist, as The Lab's; a saturator is meant to add them, so this is information, not a verdict.",
                           r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.7f);
         r.removeFromTop (4);
 
@@ -136,7 +138,7 @@ void DistortionView::paint (Graphics& g)
             noteText (row, line.trim());
             g.setColour (sub ? Theme::inkDim : Theme::ink);
             g.setFont (sub ? Theme::mono (12.5f) : Theme::font (13.0f));
-            g.drawFittedText (line.trim(), row.withTrimmedLeft (sub ? 20.0f : 0.0f).toNearestInt(), Justification::centredLeft, 1, 0.65f);
+            SelectableText::drawFittedText (g, line.trim(), row.withTrimmedLeft (sub ? 20.0f : 0.0f).toNearestInt(), Justification::centredLeft, 1, 0.65f);
         }
     }
 
@@ -144,12 +146,12 @@ void DistortionView::paint (Graphics& g)
     g.setColour (Theme::ink);
     g.setFont (Theme::font (14.0f, true));
     const String title = "Distortion";
-    g.drawText (title, plotArea.withHeight (20), Justification::centredLeft);
+    SelectableText::drawText (g, title, plotArea.withHeight (20), Justification::centredLeft);
     if (d != nullptr && ! d->silent)
     {
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (12.5f));
-        g.drawText ("THD " + DistortionAnalysis::percentText (d->thdPercent) + "   THD dB " + String (d->thdDb, 1) + " dB   THD+N "
+        SelectableText::drawText (g, "THD " + DistortionAnalysis::percentText (d->thdPercent) + "   THD dB " + String (d->thdDb, 1) + " dB   THD+N "
                         + String (d->thdnDb, 1) + " dB   FFT " + String (d->fftSize) + ", " + String (d->binHz(), 2) + " Hz bins",
                     plotArea.withHeight (20).withTrimmedLeft (GlyphArrangement::getStringWidth (Theme::font (14.0f, true), title) + 14.0f),
                     Justification::centredLeft);
@@ -164,7 +166,7 @@ void DistortionView::paint (Graphics& g)
     {
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (14.0f));
-        g.drawText ("Silent: nothing came out to measure.", p.r, Justification::centred);
+        SelectableText::drawText (g, "Silent: nothing came out to measure.", p.r, Justification::centred);
         return;
     }
 
@@ -210,7 +212,7 @@ void DistortionView::paint (Graphics& g)
         for (float x = p.r.getX(); x < p.r.getRight(); x += 8.0f)
             g.drawLine (x, fy, jmin (p.r.getRight(), x + 4.0f), fy, 1.0f);
         g.setFont (Theme::font (11.5f));
-        g.drawText ("median floor " + String (d->noiseFloorDbc, 1) + " dB", Rectangle<float> (p.r.getRight() - 170.0f, fy - 16.0f, 166.0f, 14.0f),
+        SelectableText::drawText (g, "median floor " + String (d->noiseFloorDbc, 1) + " dB", Rectangle<float> (p.r.getRight() - 170.0f, fy - 16.0f, 166.0f, 14.0f),
                     Justification::centredRight);
 
         // the fundamental and the harmonic markers, labelled as in The Lab
@@ -224,7 +226,7 @@ void DistortionView::paint (Graphics& g)
             else        g.fillEllipse (Rectangle<float> (8, 8).withCentre (at));
             g.setColour (Theme::ink);
             g.setFont (Theme::font (12.0f, true));
-            g.drawText (label, Rectangle<float> (60, 14).withCentre (at.translated (0, -13)), Justification::centred);
+            SelectableText::drawText (g, label, Rectangle<float> (60, 14).withCentre (at.translated (0, -13)), Justification::centred);
         };
 
         marker (d->f0, 0.0f, "f0", false, Theme::series[0]);

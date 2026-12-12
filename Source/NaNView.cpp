@@ -20,8 +20,11 @@ public:
         return (int) paintOrMeasure (nullptr, (float) width);
     }
 
+    SelectableText sel { *this };
+
     void paint (Graphics& g) override
     {
+        SelectableText::Scope scope (sel, g);
         paintOrMeasure (&g, (float) getWidth());
 
         for (auto& h : hits)
@@ -82,10 +85,10 @@ private:
             {
                 g->setColour (Theme::ink);
                 g->setFont (Theme::font (14.0f, true));
-                g->drawText ("Every parameter at its minimum and maximum", Rectangle<float> (left, y, w, 20), Justification::centredLeft);
+                SelectableText::drawText (*g, "Every parameter at its minimum and maximum", Rectangle<float> (left, y, w, 20), Justification::centredLeft);
                 g->setColour (Theme::inkDim);
                 g->setFont (Theme::font (12.5f));
-                g->drawText ("a chord played with only that parameter moved. Hover a cell for the details.",
+                SelectableText::drawText (*g, "a chord played with only that parameter moved. Hover a cell for the details.",
                              Rectangle<float> (left + 330, y, w - 330, 20), Justification::centredLeft);
             }
             y += 26;
@@ -99,8 +102,8 @@ private:
                 g->setFont (Theme::font (11.0f));
                 for (int c = 0; c < cols; ++c)
                 {
-                    g->drawText ("min", Rectangle<float> (left + c * itemW + 196, y, 40, 14), Justification::centred);
-                    g->drawText ("max", Rectangle<float> (left + c * itemW + 240, y, 40, 14), Justification::centred);
+                    SelectableText::drawText (*g, "min", Rectangle<float> (left + c * itemW + 196, y, 40, 14), Justification::centred);
+                    SelectableText::drawText (*g, "max", Rectangle<float> (left + c * itemW + 240, y, 40, 14), Justification::centred);
                 }
             }
             y += 16;
@@ -116,7 +119,7 @@ private:
                 {
                     g->setColour (Theme::ink);
                     g->setFont (Theme::font (12.5f));
-                    g->drawFittedText (name, Rectangle<float> (x, yy, 190, rowH).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+                    SelectableText::drawFittedText (*g, name, Rectangle<float> (x, yy, 190, rowH).toNearestInt(), Justification::centredLeft, 1, 0.8f);
 
                     for (int e = 0; e < 2; ++e)
                     {
@@ -145,7 +148,7 @@ private:
                 {
                     g->setColour (Theme::ink);
                     g->setFont (Theme::font (14.0f, true));
-                    g->drawText (group, Rectangle<float> (left, y, w, 20), Justification::centredLeft);
+                    SelectableText::drawText (*g, group, Rectangle<float> (left, y, w, 20), Justification::centredLeft);
                 }
                 y += 24;
             }
@@ -158,9 +161,9 @@ private:
                 listRows.push_back ({ Rectangle<float> (left, y, w, 22), &c });
                 g->setColour (Theme::ink);
                 g->setFont (Theme::font (13.0f));
-                g->drawFittedText (c.name, Rectangle<float> (left + 52, y, 330, 22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+                SelectableText::drawFittedText (*g, c.name, Rectangle<float> (left + 52, y, 330, 22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
                 g->setColour (c.verdict == Verdict::pass ? Theme::inkDim : Theme::ink);
-                g->drawFittedText (c.detail, Rectangle<float> (left + 392, y, w - 392, 22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+                SelectableText::drawFittedText (*g, c.detail, Rectangle<float> (left + 392, y, w - 392, 22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
             }
             y += 22;
         }
@@ -183,6 +186,8 @@ void NaNView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = r;
     content->report = std::move (r);
+    textSel.clear();
+    content->sel.clear();
     resized();
     repaint();
 }
@@ -199,6 +204,7 @@ void NaNView::resized()
 
 void NaNView::paint (Graphics& g)
 {
+    SelectableText::Scope textScope (textSel, g);
     if (report == nullptr || report->nan.verdict == Verdict::notRun)
     {
         paintEmpty (g, report == nullptr ? "No results yet." : "The NaN/Inf test wasn't run.");
@@ -212,8 +218,10 @@ void NaNView::paint (Graphics& g)
     Theme::drawBadge (g, r.removeFromLeft (92).withSizeKeepingCentre (92, 24), report->nan.verdict);
     g.setColour (Theme::ink);
     g.setFont (Theme::font (14.0f));
-    g.drawFittedText (report->nan.summary, r.withTrimmedLeft (14).toNearestInt(), Justification::centredLeft, 2);
+    SelectableText::drawFittedText (g, report->nan.summary, r.withTrimmedLeft (14).toNearestInt(), Justification::centredLeft, 2);
 }
+
+SelectableText& NaNView::selectableText() { return content->sel; }
 
 String NaNView::copyText() const
 {

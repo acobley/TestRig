@@ -30,10 +30,12 @@ public:
     void showAbout();
 
     /** Edit > Copy (Cmd/Ctrl+C): the selected text if a text box has some,
-        else the current tab's results as plain text. Edit > Copy Full Report
+        or the drawn text dragged over in a results tab, else the current
+        tab's results as plain text. Edit > Select All (Cmd/Ctrl+A): a text
+        box's text, or all the current tab's drawn text (Settings: every row). Edit > Copy Full Report
         (Cmd/Ctrl+Shift+C): the whole report. The window passes its keys and
         its menus to these commands. */
-    enum CommandIDs { copyCommand = 0x2001, copyFullReportCommand };
+    enum CommandIDs { copyCommand = 0x2001, copyFullReportCommand, selectAllCommand };
     juce::ApplicationCommandManager& getCommandManager() { return commands; }
 
     juce::ApplicationCommandTarget* getNextCommandTarget() override { return nullptr; }

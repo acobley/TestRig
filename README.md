@@ -87,8 +87,17 @@ macOS and Windows. On Windows, see [Windows](#windows).
    `nan-cases.csv`, `settings.csv` (and `response.csv` for an effect), the log and the same
    PDF as `report.pdf` into a new folder.
 5. **Copying text** to paste elsewhere:
-   - **Edit > Copy** (Cmd+C on a Mac, Ctrl+C on Windows) copies the current
-     tab's results as plain text: the Summary tab gives the text report
+   - **Highlight and copy**: drag over any text in a results tab (the
+     Summary's header and cards, findings, NaN/Inf cases, titles, legends,
+     axis labels) to highlight it, then Cmd/Ctrl+C copies just that. A
+     selection runs across lines and blocks in reading order; double-click
+     selects a word, shift-click extends, a click anywhere clears it, and
+     **Edit > Select All** (Cmd/Ctrl+A) selects the whole tab. A click (not a
+     drag) on a Summary card or link still opens its tab, and a drag on a
+     graph still picks notes. In the Settings list, drag down the rows to
+     select them; Copy gives those rows as a table.
+   - **Edit > Copy** (Cmd+C on a Mac, Ctrl+C on Windows) with nothing
+     highlighted copies the current tab's results as plain text: the Summary tab gives the text report
      (`summary.txt`), the others their section with every number (the
      aliasing table, every NaN/Inf case, the distortion findings), and the
      Settings tab the parameters shown (or the rows you selected) as a
@@ -97,7 +106,8 @@ macOS and Windows. On Windows, see [Windows](#windows).
    - **Edit > Copy Full Report** (Cmd/Ctrl+Shift+C): the text report, then
      every tab's text and every parameter.
    - **Right-click** (or Ctrl-click on a Mac) in a results tab: copy the card,
-     line, NaN/Inf case or parameter row under the mouse, that tab, the
+     line, NaN/Inf case or parameter row under the mouse, the highlighted
+     text, that tab, the
      summary, or the full report.
    - The **Log** tab is ordinary text: drag to select, Cmd/Ctrl+A for all.
 

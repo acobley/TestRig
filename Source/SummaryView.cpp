@@ -17,7 +17,7 @@ void ReportView::paintEmpty (Graphics& g, const String& what) const
     g.fillAll (Theme::page);
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (15.0f));
-    g.drawFittedText (what, getLocalBounds().reduced (40), Justification::centred, 4);
+    SelectableText::drawFittedText (g, what, getLocalBounds().reduced (40), Justification::centred, 4);
 }
 
 //==============================================================================
@@ -33,11 +33,32 @@ class SummaryView::Content final : public Component,
                                    public TooltipClient
 {
 public:
-    explicit Content (SummaryView& o) : owner (o) { setMouseCursor (MouseCursor::NormalCursor); }
+    explicit Content (SummaryView& o) : owner (o)
+    {
+        // a card opens its tab on a click (a drag selects its text instead);
+        // its "See the graphs" and the settings line are links
+        sel.isLink = [this] (Point<float> p)
+        {
+            if (settingsLine.contains (p)) return true;
+            for (int i = 0; i < numCards; ++i) if (footers[i].contains (p)) return true;
+            return false;
+        };
+        sel.isClickable = [this] (Point<float> p)
+        {
+            for (int i = 0; i < numCards; ++i) if (cards[i].contains (p)) return true;
+            return false;
+        };
+    }
 
     int layoutHeight (int width) { return (int) std::ceil (paintOrMeasure (nullptr, (float) width)); }
 
-    void paint (Graphics& g) override { paintOrMeasure (&g, (float) getWidth()); }
+    void paint (Graphics& g) override
+    {
+        SelectableText::Scope scope (sel, g);
+        paintOrMeasure (&g, (float) getWidth());
+    }
+
+    SelectableText sel { *this };
 
     void mouseMove (const MouseEvent& e) override
     {
@@ -45,18 +66,17 @@ public:
         for (int i = 0; i < numCards; ++i) if (cards[i].contains (e.position)) h = i;
         if (settingsLine.contains (e.position)) h = 99;
         if (h != hover) { hover = h; repaint(); }
-        setMouseCursor (hover >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
     }
 
     void mouseExit (const MouseEvent&) override
     {
         if (hover != -1) { hover = -1; repaint(); }
-        setMouseCursor (MouseCursor::NormalCursor);
     }
 
     void mouseUp (const MouseEvent& e) override
     {
         if (e.mods.isPopupMenu()) return;   // the copy menu (MainComponent)
+        if (e.mouseWasDraggedSinceMouseDown()) return;   // that selected text
         for (int i = 0; i < numCards; ++i)
             if (cards[i].contains (e.position) && owner.onOpenTab)
                 owner.onOpenTab (cardTab[i]);
@@ -76,7 +96,7 @@ public:
         return {};
     }
 
-    void reset() { hover = -1; numCards = 0; for (auto& c : cards) c = {}; settingsLine = {}; spots.clear(); }
+    void reset() { hover = -1; numCards = 0; for (auto& c : cards) c = {}; for (auto& f : footers) f = {}; settingsLine = {}; spots.clear(); sel.clear(); }
 
     /** The card or line under p, for the right-click menu */
     ReportView::TextSpot spotAt (Point<float> p) const
@@ -95,7 +115,7 @@ public:
 private:
     SummaryView& owner;
     static constexpr int maxCards = 5;
-    Rectangle<float> cards[maxCards];
+    Rectangle<float> cards[maxCards], footers[maxCards];   // footers: the "See the graphs" links
     int cardTab[maxCards] {};         // the results tab each card opens
     Rectangle<float> settingsLine;
     String tips[maxCards], settingsTip;
@@ -176,7 +196,7 @@ private:
         auto top = in.removeFromTop (titleH);
         g.setColour (Theme::ink);
         g.setFont (titleFont());
-        g.drawText (c.title, top, Justification::centredLeft, true);
+        SelectableText::drawText (g, c.title, top, Justification::centredLeft, true);
         if (badgeOnOwnRow (c, innerW))
         {
             // too narrow for both on one line: the badge goes under the title
@@ -192,7 +212,7 @@ private:
         {
             auto tl = wrapped (text, f, colour, innerW);
             auto area = in.removeFromTop (jmax (minH, tl.getHeight() + pad));
-            tl.draw (g, area.withHeight (tl.getHeight()));
+            SelectableText::drawLines (g, tl, text, f, colour, area.withHeight (tl.getHeight()));
             return area;
         };
 
@@ -205,19 +225,19 @@ private:
                 // as before: one line, squeezed a little if need be
                 g.setFont (lineFont (numCards));
                 g.setColour (Theme::inkDim);
-                g.drawFittedText (l, in.removeFromTop (lineMinH).toNearestInt(), Justification::centredLeft, 1, lineMinScale);
+                SelectableText::drawFittedText (g, l, in.removeFromTop (lineMinH).toNearestInt(), Justification::centredLeft, 1, lineMinScale);
             }
             else
             {
                 auto tl = wrapped (l, lineFont (numCards), Theme::inkDim, innerW);
                 auto area = in.removeFromTop (jmax (lineMinH, tl.getHeight() + 2.0f));
-                tl.draw (g, area.withSizeKeepingCentre (innerW, tl.getHeight()));
+                SelectableText::drawLines (g, tl, l, lineFont (numCards), Theme::inkDim, area.withSizeKeepingCentre (innerW, tl.getHeight()));
             }
         }
 
         g.setFont (Theme::font (12.0f));
         g.setColour (Theme::series[0]);
-        g.drawText ("See the graphs  >", card.reduced (padX, footerPad).removeFromBottom (footerH), Justification::centredRight);
+        SelectableText::drawText (g, "See the graphs  >", card.reduced (padX, footerPad).removeFromBottom (footerH), Justification::centredRight);
     }
 
     float paintOrMeasure (Graphics* gp, float width)
@@ -248,7 +268,7 @@ private:
     g.setColour (Theme::ink);
     g.setFont (Theme::font (24.0f, true));
     spot (measuring, r.withHeight (32), rp->plugin.name);
-    g.drawText (rp->plugin.name, r.removeFromTop (32), Justification::centredLeft);
+    SelectableText::drawText (g, rp->plugin.name, r.removeFromTop (32), Justification::centredLeft);
 
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (13.5f));
@@ -256,9 +276,9 @@ private:
                + "  -  " + rp->started.toString (true, true) + "  -  " + String (rp->secondsTaken, 1) + " s";
     if (rp->cancelled) sub << "  -  STOPPED before the end: results are partial";
     spot (measuring, r.withHeight (20), sub);
-    g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
+    SelectableText::drawText (g, sub, r.removeFromTop (20), Justification::centredLeft);
     spot (measuring, r.withHeight (18), rp->plugin.fileOrIdentifier);
-    g.drawText (rp->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
+    SelectableText::drawText (g, rp->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
 
     if (rp->extInput.used)
     {
@@ -272,18 +292,18 @@ private:
         block.removeFromLeft (10.0f);
         g.setColour (Theme::ink);
         g.setFont (Theme::font (13.5f, true));
-        g.drawFittedText ("Instrument tested as an effect through " + e.describe() + ".",
+        SelectableText::drawFittedText (g, "Instrument tested as an effect through " + e.describe() + ".",
                           block.removeFromTop (20).toNearestInt(), Justification::centredLeft, 1, 0.8f);
         g.setFont (Theme::font (13.0f));
         g.setColour (Theme::inkDim);
         if (rp->error.isEmpty())
-            g.drawFittedText (e.summary, block.removeFromTop (36).toNearestInt(), Justification::topLeft, 2, 0.85f);
+            SelectableText::drawFittedText (g, e.summary, block.removeFromTop (36).toNearestInt(), Justification::topLeft, 2, 0.85f);
         else
             block.removeFromTop (36);
         if (e.profileLabel.isNotEmpty())
         {
             g.setColour (Theme::warning);
-            g.drawFittedText ("Set for the run only, then put back: " + e.profileLabel + " (" + e.profileChanges.joinIntoString ("; ") + ").",
+            SelectableText::drawFittedText (g, "Set for the run only, then put back: " + e.profileLabel + " (" + e.profileChanges.joinIntoString ("; ") + ").",
                               block.removeFromTop (36).toNearestInt(), Justification::topLeft, 2, 0.85f);
         }
     }
@@ -303,7 +323,7 @@ private:
         const float textW = jmin (row.getWidth(), GlyphArrangement::getStringWidth (g.getCurrentFont(), line) + 4.0f);
         if (! measuring) { settingsLine = row.withWidth (textW); settingsTip = line.dropLastCharacters (4); }
         spot (measuring, row, line.dropLastCharacters (4));
-        g.drawText (line, row, Justification::centredLeft, true);
+        SelectableText::drawText (g, line, row, Justification::centredLeft, true);
     }
 
     r.removeFromTop (14);
@@ -311,7 +331,7 @@ private:
     spot (measuring, overallRow.withWidth (200), "Overall: " + verdictName (rp->overall()));
     g.setColour (Theme::ink);
     g.setFont (Theme::font (16.0f, true));
-    g.drawText ("Overall", overallRow.removeFromLeft (80), Justification::centredLeft);
+    SelectableText::drawText (g, "Overall", overallRow.removeFromLeft (80), Justification::centredLeft);
     Theme::drawBadge (g, overallRow.removeFromLeft (120).reduced (0, 4), rp->overall(), 15.0f);
 
     if (rp->stateNotRestored.size() > 0)
@@ -323,14 +343,14 @@ private:
         g.fillRect (note.removeFromLeft (4.0f).reduced (0, 2));
         g.setColour (Theme::ink);
         g.setFont (Theme::font (13.5f));
-        g.drawFittedText ("Note: " + rp->stateNote(), note.withTrimmedLeft (10.0f).toNearestInt(), Justification::centredLeft, 2, 0.9f);
+        SelectableText::drawFittedText (g, "Note: " + rp->stateNote(), note.withTrimmedLeft (10.0f).toNearestInt(), Justification::centredLeft, 2, 0.9f);
     }
 
     if (rp->error.isNotEmpty())
     {
         g.setColour (Theme::critical);
         spot (measuring, r.withHeight (60), rp->error);
-        g.drawFittedText (rp->error, r.removeFromTop (60).toNearestInt(), Justification::topLeft, 3);
+        SelectableText::drawFittedText (g, rp->error, r.removeFromTop (60).toNearestInt(), Justification::topLeft, 3);
         return r.getY() + 20.0f;
     }
 
@@ -442,6 +462,11 @@ private:
             if (! measuring)
             {
                 cards[i] = card;
+                {
+                    // the link: the footer's right-aligned words
+                    auto f = card.reduced (padX, footerPad).removeFromBottom (footerH);
+                    footers[i] = f.withLeft (f.getRight() - GlyphArrangement::getStringWidth (Theme::font (12.0f), "See the graphs  >") - 4.0f);
+                }
                 tips[i] = c[i].title + ": " + verdictName (c[i].v) + "\n" + c[i].question + "\n\n" + summaryText (c[i])
                         + (c[i].lines.isEmpty() ? String() : "\n\n" + c[i].lines.joinIntoString ("\n"));
                 drawCard (g, i, c[i], card);
@@ -490,6 +515,8 @@ void SummaryView::resized()
     content->setSize (w, jmax (getHeight(), h));
 }
 
+SelectableText& SummaryView::selectableText() { return content->sel; }
+
 String SummaryView::copyText() const
 {
     return report != nullptr ? ReportText::make (*report) : String();
@@ -503,6 +530,7 @@ ReportView::TextSpot SummaryView::textAt (Point<int> p) const
 
 void SummaryView::paint (Graphics& g)
 {
+    SelectableText::Scope textScope (textSel, g);
     if (report == nullptr)
     {
         paintEmpty (g, "Pick an instrument or an effect on the left and press Run Tests.\n\n"

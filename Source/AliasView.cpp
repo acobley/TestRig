@@ -15,10 +15,10 @@ namespace
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
         const float w = GlyphArrangement::getStringWidth (g.getCurrentFont(), title);
-        g.drawText (title, r, Justification::centredLeft);
+        SelectableText::drawText (g, title, r, Justification::centredLeft);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (12.5f));
-        g.drawText (sub, r.withTrimmedLeft (w + 12), Justification::centredLeft);
+        SelectableText::drawText (g, sub, r.withTrimmedLeft (w + 12), Justification::centredLeft);
     }
 }
 
@@ -116,6 +116,7 @@ bool AliasView::keyPressed (const KeyPress& k)
 void AliasView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = std::move (r);
+    textSel.clear();
     rateBox.clear (dontSendNotification);
 
     if (report != nullptr)
@@ -304,6 +305,7 @@ void AliasView::rebuildImage()
 //==============================================================================
 void AliasView::paint (Graphics& g)
 {
+    SelectableText::Scope textScope (textSel, g);
     if (report == nullptr || report->aliasing.verdict == Verdict::notRun)
     {
         paintEmpty (g, report == nullptr ? "No results yet." : "The aliasing test wasn't run.");
@@ -421,8 +423,8 @@ void AliasView::paintSpectrogram (Graphics& g)
     }
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (11.0f));
-    g.drawText (String ((int) floorDb) + " dB", key.translated (-key.getWidth() - 4, 0).withHeight (10), Justification::centredRight);
-    g.drawText ("0", key.translated (key.getWidth() + 4, 0).withWidth (20), Justification::centredLeft);
+    SelectableText::drawText (g, String ((int) floorDb) + " dB", key.translated (-key.getWidth() - 4, 0).withHeight (10), Justification::centredRight);
+    SelectableText::drawText (g, "0", key.translated (key.getWidth() + 4, 0).withWidth (20), Justification::centredLeft);
 }
 
 void AliasView::paintChart (Graphics& g)
@@ -458,7 +460,7 @@ void AliasView::paintChart (Graphics& g)
         g.fillPath (dashed);
         g.setFont (Theme::font (11.0f));
         g.setColour (Theme::inkDim);
-        g.drawText (word + " " + String ((int) level), Rectangle<float> (p.r.getRight() - 70, y - 14, 66, 12), Justification::centredRight);
+        SelectableText::drawText (g, word + " " + String ((int) level), Rectangle<float> (p.r.getRight() - 70, y - 14, 66, 12), Justification::centredRight);
     }
 
     // one line per sample rate, in the settings' order
@@ -589,7 +591,7 @@ void AliasView::paintSpectrum (Graphics& g)
         g.setColour (Theme::surface.withAlpha (0.85f));
         g.fillRect (box);
         g.setColour (Theme::ink);
-        g.drawText (text, box.withTrimmedLeft (4), Justification::centredLeft);
+        SelectableText::drawText (g, text, box.withTrimmedLeft (4), Justification::centredLeft);
         ++labelled;
     }
 

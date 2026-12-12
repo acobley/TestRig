@@ -33,6 +33,7 @@ namespace
 void DenormalView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = std::move (r);
+    textSel.clear();
     resized();
     repaint();
 }
@@ -79,6 +80,7 @@ Theme::PlotArea DenormalView::levelPlot() const
 
 void DenormalView::paint (Graphics& g)
 {
+    SelectableText::Scope textScope (textSel, g);
     if (report == nullptr || report->denormals.verdict == Verdict::notRun)
     {
         paintEmpty (g, report == nullptr ? "No results yet." : "The denormal test wasn't run.");
@@ -99,7 +101,7 @@ void DenormalView::paint (Graphics& g)
                               + String (d.sampleRate / 1000.0, 1) + " kHz, " + String (d.blockSize) + "-sample blocks. Run with the host's "
                                 "flush-to-zero off (blue) and on (orange).";
         noteText (head, headText);
-        g.drawText (headText, head, Justification::centredLeft);
+        SelectableText::drawText (g, headText, head, Justification::centredLeft);
 
         for (auto& line : d.findings)
         {
@@ -115,7 +117,7 @@ void DenormalView::paint (Graphics& g)
 
             g.setColour (v == Verdict::notRun ? Theme::inkDim : Theme::ink);
             g.setFont (Theme::font (13.0f));
-            g.drawFittedText (line.fromFirstOccurrenceOf ("] ", false, false), row.withTrimmedLeft (8).toNearestInt(),
+            SelectableText::drawFittedText (g, line.fromFirstOccurrenceOf ("] ", false, false), row.withTrimmedLeft (8).toNearestInt(),
                               Justification::centredLeft, 1, 0.7f);
         }
     }
@@ -132,7 +134,7 @@ void DenormalView::paint (Graphics& g)
         {
             const float x = p.xPx (t);
             dashedV (g, x, p.r.getY(), p.r.getBottom());
-            g.drawText (label, Rectangle<float> (x + 4, p.r.getY() + 2, 60, 12), Justification::centredLeft);
+            SelectableText::drawText (g, label, Rectangle<float> (x + 4, p.r.getY() + 2, 60, 12), Justification::centredLeft);
         }
     };
 
@@ -156,10 +158,10 @@ void DenormalView::paint (Graphics& g)
     {
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
-        g.drawText ("CPU time per block", timeArea.withHeight (20), Justification::centredLeft);
+        SelectableText::drawText (g, "CPU time per block", timeArea.withHeight (20), Justification::centredLeft);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (12.5f));
-        g.drawText ("log scale. A blue line that climbs after the note-off and stays above the orange one is denormal arithmetic.",
+        SelectableText::drawText (g, "log scale. A blue line that climbs after the note-off and stays above the orange one is denormal arithmetic.",
                     timeArea.withHeight (20).withTrimmedLeft (140), Justification::centredLeft);
 
         const auto p = timePlot();
@@ -178,10 +180,10 @@ void DenormalView::paint (Graphics& g)
     {
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
-        g.drawText ("Output level per block", levelArea.withHeight (20), Justification::centredLeft);
+        SelectableText::drawText (g, "Output level per block", levelArea.withHeight (20), Justification::centredLeft);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (12.5f));
-        g.drawText ("peak, dBFS, all the way down to the smallest float. A healthy release drops to the bottom line (exact zero).",
+        SelectableText::drawText (g, "peak, dBFS, all the way down to the smallest float. A healthy release drops to the bottom line (exact zero).",
                     levelArea.withHeight (20).withTrimmedLeft (170), Justification::centredLeft);
 
         const auto p = levelPlot();
@@ -195,8 +197,8 @@ void DenormalView::paint (Graphics& g)
         g.fillRect (Rectangle<float> (p.r.getX(), yTop, p.r.getWidth(), yBottom - yTop));
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (11.0f));
-        g.drawText ("denormal range", Rectangle<float> (p.r.getX() + 6, yTop + 2, 120, 12), Justification::centredLeft);
-        g.drawText ("exact 0", Rectangle<float> (p.r.getX() - 56, p.yPx (zeroDb) - 7, 50, 14), Justification::centredRight);
+        SelectableText::drawText (g, "denormal range", Rectangle<float> (p.r.getX() + 6, yTop + 2, 120, 12), Justification::centredLeft);
+        SelectableText::drawText (g, "exact 0", Rectangle<float> (p.r.getX() - 56, p.yPx (zeroDb) - 7, 50, 14), Justification::centredRight);
         g.setColour (Theme::grid.brighter (0.2f));
         g.drawHorizontalLine (roundToInt (p.yPx (zeroDb)), p.r.getX(), p.r.getRight());
 

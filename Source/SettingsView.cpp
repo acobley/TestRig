@@ -25,11 +25,13 @@ SettingsView::SettingsView()
     list.setColour (ListBox::outlineColourId, Theme::outline);
     list.setOutlineThickness (1);
     addAndMakeVisible (list);
+    list.addMouseListener (this, true);
 }
 
 void SettingsView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = std::move (r);
+    textSel.clear();
     const bool has = report != nullptr && report->error.isEmpty() && ! report->pluginSettings.params.empty();
     // changed only, when anything was changed
     changedOnly.setToggleState (has && report->pluginSettings.numChanged() > 0, dontSendNotification);
@@ -72,6 +74,7 @@ void SettingsView::resized()
 
 void SettingsView::paint (Graphics& g)
 {
+    SelectableText::Scope textScope (textSel, g);
     if (report == nullptr || report->error.isNotEmpty() || report->pluginSettings.params.empty())
     {
         paintEmpty (g, report == nullptr ? String ("Run the tests to see the plug-in's settings as they were tested.")
@@ -86,7 +89,7 @@ void SettingsView::paint (Graphics& g)
 
     g.setColour (Theme::ink);
     g.setFont (Theme::font (22.0f, true));
-    g.drawText ("Plug-in settings as tested", r.removeFromTop (30), Justification::centredLeft);
+    SelectableText::drawText (g, "Plug-in settings as tested", r.removeFromTop (30), Justification::centredLeft);
 
     const int n = (int) ps.params.size(), changed = ps.numChanged();
     String sub;
@@ -97,25 +100,25 @@ void SettingsView::paint (Graphics& g)
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (13.5f));
     noteText (r.withHeight (22).toFloat(), sub);
-    g.drawText (sub, r.removeFromTop (22), Justification::centredLeft);
+    SelectableText::drawText (g, sub, r.removeFromTop (22), Justification::centredLeft);
 
     r.removeFromTop (14 + 30);
     // what the filter leaves, next to the controls
-    g.drawText (String ((int) shown.size()) + " shown", r.withY (r.getY() - 30).withHeight (30).withTrimmedLeft (470), Justification::centredLeft);
+    SelectableText::drawText (g, String ((int) shown.size()) + " shown", r.withY (r.getY() - 30).withHeight (30).withTrimmedLeft (470), Justification::centredLeft);
 
     auto head = r.removeFromTop (34).withTrimmedLeft (14);
     const int w = head.getWidth();
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (13.0f, true));
-    g.drawText ("Parameter", head.removeFromLeft (w * 45 / 100), Justification::centredLeft);
-    g.drawText ("Value", head.removeFromLeft (w * 30 / 100), Justification::centredLeft);
-    g.drawText ("Default", head, Justification::centredLeft);
+    SelectableText::drawText (g, "Parameter", head.removeFromLeft (w * 45 / 100), Justification::centredLeft);
+    SelectableText::drawText (g, "Value", head.removeFromLeft (w * 30 / 100), Justification::centredLeft);
+    SelectableText::drawText (g, "Default", head, Justification::centredLeft);
 
     if (shown.empty())
     {
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (14.0f));
-        g.drawText ("No parameter matches.", r.reduced (16), Justification::topLeft);
+        SelectableText::drawText (g, "No parameter matches.", r.reduced (16), Justification::topLeft);
     }
 }
 
@@ -136,11 +139,47 @@ void SettingsView::paintListBoxItem (int row, Graphics& g, int width, int height
     const int w = r.getWidth();
     g.setColour (Theme::ink);
     g.setFont (Theme::font (14.0f, p.changed));
-    g.drawText (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  (bypass)" : "") + (p.automatable ? "" : "  (not automatable)") + (p.setForTest ? "  (set by TestRig for the external input)" : ""), r.removeFromLeft (w * 45 / 100).reduced (0, 0).withTrimmedRight (8), Justification::centredLeft, true);
-    g.drawText (p.valueText, r.removeFromLeft (w * 30 / 100).withTrimmedRight (8), Justification::centredLeft, true);
+    SelectableText::drawText (g, p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  (bypass)" : "") + (p.automatable ? "" : "  (not automatable)") + (p.setForTest ? "  (set by TestRig for the external input)" : ""), r.removeFromLeft (w * 45 / 100).reduced (0, 0).withTrimmedRight (8), Justification::centredLeft, true);
+    SelectableText::drawText (g, p.valueText, r.removeFromLeft (w * 30 / 100).withTrimmedRight (8), Justification::centredLeft, true);
     g.setColour (Theme::inkDim);
     g.setFont (Theme::font (14.0f));
-    g.drawText (p.defaultText + (p.changed ? "  (changed)" : ""), r, Justification::centredLeft, true);
+    SelectableText::drawText (g, p.defaultText + (p.changed ? "  (changed)" : ""), r, Justification::centredLeft, true);
+}
+
+int SettingsView::rowAt (const MouseEvent& e)
+{
+    const auto p = e.getEventRelativeTo (&list).getPosition();
+    return jlimit (0, jmax (0, (int) shown.size() - 1), list.getRowContainingPosition (p.x, jlimit (0, list.getHeight() - 1, p.y)));
+}
+
+void SettingsView::mouseDown (const MouseEvent& e)
+{
+    dragFromRow = dragToRow = -1;
+    if (e.eventComponent != this && list.isParentOf (e.eventComponent) && ! e.mods.isPopupMenu() && ! e.mods.isAnyModifierKeyDown() && ! shown.empty())
+        dragFromRow = rowAt (e);
+}
+
+void SettingsView::mouseDrag (const MouseEvent& e)
+{
+    if (dragFromRow < 0 || ! e.mouseWasDraggedSinceMouseDown()) return;
+    const int to = rowAt (e);
+    if (to == dragToRow) return;
+    dragToRow = to;
+    list.selectRangeOfRows (dragFromRow, dragToRow);
+}
+
+void SettingsView::mouseUp (const MouseEvent&)
+{
+    // the row under the mouse-up may have just selected itself alone: put the range back
+    if (dragFromRow >= 0 && dragToRow >= 0)
+        list.selectRangeOfRows (dragFromRow, dragToRow, true);
+    dragFromRow = dragToRow = -1;
+}
+
+void SettingsView::selectAllText()
+{
+    if (list.isVisible() && ! shown.empty())
+        list.selectRangeOfRows (0, (int) shown.size() - 1);
 }
 
 String SettingsView::copyText() const

@@ -33,10 +33,10 @@ namespace
         g.setColour (Theme::ink);
         g.setFont (Theme::font (14.0f, true));
         const float w = GlyphArrangement::getStringWidth (g.getCurrentFont(), title);
-        g.drawText (title, r, Justification::centredLeft);
+        SelectableText::drawText (g, title, r, Justification::centredLeft);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (12.5f));
-        g.drawText (sub, r.withTrimmedLeft (w + 12), Justification::centredLeft);
+        SelectableText::drawText (g, sub, r.withTrimmedLeft (w + 12), Justification::centredLeft);
     }
 
     // smoothing choices: combo id -> half-width in 1/48-octave points
@@ -81,6 +81,7 @@ bool ResponseView::hasData() const
 void ResponseView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = std::move (r);
+    textSel.clear();
     rebuild();
 
     bool stereo = false;
@@ -214,6 +215,7 @@ Theme::PlotArea ResponseView::phasePlot() const
 
 void ResponseView::paint (Graphics& g)
 {
+    SelectableText::Scope textScope (textSel, g);
     if (report == nullptr)                             { paintEmpty (g, "No results yet."); return; }
     if (! report->isEffect)                            { paintEmpty (g, "Frequency response is measured for effects only: an instrument makes its own signal, so there's no input to compare the output with."); return; }
     if (report->response.verdict == Verdict::notRun)   { paintEmpty (g, "The frequency response test wasn't run."); return; }
@@ -231,11 +233,11 @@ void ResponseView::paint (Graphics& g)
         const String sweep = "A " + String (report->settings.sweepSeconds, 1) + " s log sine sweep, 10 Hz to just under Nyquist, at "
                            + String (roundToInt (report->settings.fxInputDb)) + " dBFS peak.";
         noteText (r.withHeight (22), sweep);
-        g.drawFittedText (sweep, r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+        SelectableText::drawFittedText (g, sweep, r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
         g.setColour (Theme::inkDim);
         g.setFont (Theme::font (13.0f));
         noteText (r.withHeight (22), "0 dB and 0 degrees mean straight through. The reported latency is taken out, as a host's delay compensation would.");
-        g.drawFittedText ("0 dB and 0 degrees mean straight through. The reported latency is taken out, as a host's delay compensation would.",
+        SelectableText::drawFittedText (g, "0 dB and 0 degrees mean straight through. The reported latency is taken out, as a host's delay compensation would.",
                           r.removeFromTop (22).toNearestInt(), Justification::centredLeft, 1, 0.8f);
         r.removeFromTop (4);
 
@@ -253,7 +255,7 @@ void ResponseView::paint (Graphics& g)
 
             g.setColour (v == Verdict::notRun ? Theme::inkDim : Theme::ink);
             g.setFont (Theme::font (13.0f));
-            g.drawFittedText (v == Verdict::notRun ? line : line.fromFirstOccurrenceOf ("] ", false, false),
+            SelectableText::drawFittedText (g, v == Verdict::notRun ? line : line.fromFirstOccurrenceOf ("] ", false, false),
                               row.withTrimmedLeft (8).toNearestInt(), Justification::centredLeft, 1, 0.7f);
         }
     }

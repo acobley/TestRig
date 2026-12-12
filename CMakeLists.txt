@@ -146,6 +146,7 @@ target_sources(TestRig PRIVATE
     Source/MainComponent.cpp
     Source/PluginPicker.cpp
     Source/Theme.cpp
+    Source/SelectableText.cpp
     Source/SummaryView.cpp
     Source/AliasView.cpp
     Source/DenormalView.cpp
