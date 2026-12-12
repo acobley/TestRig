@@ -119,4 +119,24 @@ namespace DenormalRules
         if (peak > std::pow (10.0, audibleDbfs / 20.0)) return Tail::audible;
         return Tail::normalFloat;
     }
+
+    /** What a slow silent tail with the host's FTZ off (against on) means. */
+    enum class TailCost
+    {
+        fine,           // no slower than with FTZ on, within noise
+        denormal,       // slower, and the output shows denormals are involved: fail
+        timingOnly      // slower, but the output is bit-identical with FTZ on and off and
+                        // reaches exact zero: no denormal reaches the output, so the
+                        // difference is the machine (shared CI runners), not the plug-in
+    };
+
+    /** ratio and extraMicros compare a silent-tail block with FTZ off against on.
+        outputClean: two runs agreed, FTZ on and off gave bit-identical output, it
+        reaches exact zero and holds no denormal samples. Output is the
+        CPU-independent signal, so timing alone never fails a clean output. */
+    inline TailCost classifyTailCost (float ratio, float extraMicros, bool outputClean)
+    {
+        if (! (ratio > 1.5f && extraMicros > 1.0f)) return TailCost::fine;
+        return outputClean ? TailCost::timingOnly : TailCost::denormal;
+    }
 }

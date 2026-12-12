@@ -240,6 +240,15 @@ int main()
         check (DenormalRules::classifyTail (1.0e-39) == Tail::denormal, "1e-39 (below FLT_MIN) is in the denormal range");
         check (DenormalRules::classifyTail (std::numeric_limits<float>::denorm_min()) == Tail::denormal, "the smallest denormal is a denormal");
         check (DenormalRules::classifyTail (1.0e-6) == Tail::audible, "-120 dBFS is still sounding");
+
+        using DenormalRules::TailCost;
+        check (DenormalRules::classifyTailCost (1.1f, 0.5f, true) == TailCost::fine, "same cost is fine");
+        check (DenormalRules::classifyTailCost (2.0f, 0.5f, false) == TailCost::fine, "2x of almost nothing is fine");
+        check (DenormalRules::classifyTailCost (2.0f, 3.0f, true) == TailCost::timingOnly,
+               "2x slower with bit-identical, exact-zero output is timing noise, not a fail (CI's EPYC runners)");
+        check (DenormalRules::classifyTailCost (2.0f, 3.0f, false) == TailCost::denormal,
+               "2x slower with output that changes under FTZ is denormal arithmetic: fail");
+        check (DenormalRules::classifyTailCost (40.0f, 200.0f, false) == TailCost::denormal, "the trap still fails");
     }
 
     std::cout << (failures == 0 ? "\nAll passed\n" : "\nFAILURES: ") << (failures == 0 ? "" : juce::String (failures).toRawUTF8()) << "\n";

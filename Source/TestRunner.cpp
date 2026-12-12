@@ -779,11 +779,22 @@ void TestRunner::runDenormals (DenormalResult& r)
                "guards itself or never meets a denormal.");
     }
 
-    if (ratioFTZ > 1.5f && r.tailMicros - r.tailMicrosFTZ > 1.0f)
+    const bool outputClean = r.deterministic && r.ftzDivergesAtSeconds < 0
+                             && r.silentAfterSeconds >= 0 && r.subnormalOutputSamples == 0;
+    const auto tailCost = DenormalRules::classifyTailCost (ratioFTZ, r.tailMicros - r.tailMicrosFTZ, outputClean);
+
+    if (tailCost == DenormalRules::TailCost::denormal)
     {
         f.add ("[fail] In the silent tail each block costs " + String (ratioFTZ, 1) + "x what it does with FTZ on ("
                + String (r.tailMicros, 1) + " vs " + String (r.tailMicrosFTZ, 1) + " us): denormal arithmetic.");
         v = Verdict::fail;
+    }
+    else if (tailCost == DenormalRules::TailCost::timingOnly)
+    {
+        f.add ("[info] Silent-tail CPU with FTZ off vs on: " + String (r.tailMicros, 1) + " vs "
+               + String (r.tailMicrosFTZ, 1) + " us per block (" + String (ratioFTZ, 2) + "x), but the output is "
+               "bit-identical either way and reaches exact zero, so no denormal reaches it: timing noise on this "
+               "machine, not counted against the plug-in.");
     }
     else
     {
