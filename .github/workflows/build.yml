@@ -1,12 +1,11 @@
-# Build and test TestRig on Windows: every push to main (and to windows-build,
-# while that branch is being tested), every pull request, and by hand
-# (Actions > Build > Run workflow). CI is Windows only: the Mac is built,
+# Build and test TestRig on Windows: every push to main, every pull request,
+# and by hand (Actions > Build > Run workflow). CI is Windows only: the Mac is built,
 # tested, signed and notarised locally (build.sh, build-installer.sh).
 name: Build
 
 on:
   push:
-    branches: [main, windows-build]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
