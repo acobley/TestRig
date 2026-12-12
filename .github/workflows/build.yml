@@ -1,11 +1,16 @@
-# Build and test TestRig on Windows: every push to main, every pull request,
-# and by hand (Actions > Build > Run workflow). CI is Windows only: the Mac is built,
+# Build and test TestRig on Windows: every push to main that changes more than
+# docs or release notes (*.md is ignored), every pull request, and by hand
+# (Actions > Build > Run workflow). CI is Windows only: the Mac is built,
 # tested, signed and notarised locally (build.sh, build-installer.sh).
 name: Build
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'installer/release-notes-*.md'
+      - 'installer/README.md'
+      - '**/*.md'
   pull_request:
   workflow_dispatch:
 
