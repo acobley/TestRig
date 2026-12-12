@@ -20,19 +20,18 @@ class SummaryView final : public ReportView
 {
 public:
     SummaryView();
+    ~SummaryView() override;
     void setReport (std::shared_ptr<const TestReport>) override;
     void paint (juce::Graphics&) override;
-    void mouseUp (const juce::MouseEvent&) override;
-    void mouseMove (const juce::MouseEvent&) override;
+    void resized() override;
 
     std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 settings
 
 private:
+    class Content;
     std::shared_ptr<const TestReport> report;
-    juce::Rectangle<float> cards[4];
-    juce::Rectangle<float> settingsLine;
-    int numCards = 3;
-    int hover = -1;
+    juce::Viewport viewport;
+    std::unique_ptr<Content> content;
 };
 
 //==============================================================================

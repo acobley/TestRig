@@ -11,17 +11,383 @@ void ReportView::paintEmpty (Graphics& g, const String& what) const
 }
 
 //==============================================================================
-SummaryView::SummaryView()
+/** The page itself, inside a Viewport so that a short window scrolls rather
+    than cutting the cards off. paintOrMeasure() lays everything out for a given
+    width: with no Graphics it only returns the height the page needs.
+
+    The cards go four (or three) across while each gets at least minCardWidth,
+    otherwise two across; their text wraps instead of being cut short, and a
+    card grows (with the rest of its row) to fit it. At the Mac's usual window
+    size nothing wraps and every card is the old 320 px. */
+class SummaryView::Content final : public Component,
+                                   public TooltipClient
 {
-    setMouseCursor (MouseCursor::NormalCursor);
+public:
+    explicit Content (SummaryView& o) : owner (o) { setMouseCursor (MouseCursor::NormalCursor); }
+
+    int layoutHeight (int width) { return (int) std::ceil (paintOrMeasure (nullptr, (float) width)); }
+
+    void paint (Graphics& g) override { paintOrMeasure (&g, (float) getWidth()); }
+
+    void mouseMove (const MouseEvent& e) override
+    {
+        int h = -1;
+        for (int i = 0; i < numCards; ++i) if (cards[i].contains (e.position)) h = i;
+        if (settingsLine.contains (e.position)) h = 99;
+        if (h != hover) { hover = h; repaint(); }
+        setMouseCursor (hover >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+    }
+
+    void mouseExit (const MouseEvent&) override
+    {
+        if (hover != -1) { hover = -1; repaint(); }
+        setMouseCursor (MouseCursor::NormalCursor);
+    }
+
+    void mouseUp (const MouseEvent& e) override
+    {
+        for (int i = 0; i < numCards; ++i)
+            if (cards[i].contains (e.position) && owner.onOpenTab)
+                owner.onOpenTab (i + 1);
+        if (settingsLine.contains (e.position) && owner.onOpenTab)
+            owner.onOpenTab (5);
+    }
+
+    /** The whole card, uncut, wherever the mouse is over one. */
+    String getTooltip() override
+    {
+        const auto p = getMouseXYRelative().toFloat();
+        for (int i = 0; i < numCards; ++i)
+            if (cards[i].contains (p))
+                return tips[i];
+        if (settingsLine.contains (p))
+            return settingsTip;
+        return {};
+    }
+
+    void reset() { hover = -1; numCards = 0; for (auto& c : cards) c = {}; settingsLine = {}; }
+
+    static constexpr float minCardWidth = 220.0f;   // the Mac's 1360 px window gives 231
+
+private:
+    SummaryView& owner;
+    Rectangle<float> cards[4];
+    Rectangle<float> settingsLine;
+    String tips[4], settingsTip;
+    int numCards = 0;
+    int hover = -1;
+    bool compact = false;   // two across: the cards are wide, so drop the tall fixed blocks and fit the text
+
+    float summaryMin() const { return compact ? 56.0f : summaryMinH; }
+
+    struct Card { String title, question; Verdict v; String summary; StringArray lines; };
+
+    static TextLayout wrapped (const String& text, const Font& f, Colour colour, float width)
+    {
+        AttributedString as;
+        as.setJustification (Justification::topLeft);
+        as.setWordWrap (AttributedString::byWord);
+        as.append (text, f, colour);
+        TextLayout tl;
+        tl.createLayout (as, jmax (1.0f, width));
+        return tl;
+    }
+
+    static float textHeight (const String& text, const Font& f, float width)
+    {
+        return wrapped (text, f, Colours::black, width).getHeight();
+    }
+
+    // Card metrics: the old fixed sizes are the minimums
+    static constexpr float titleH = 30.0f, badgeW = 92.0f, badgeRowH = 28.0f,
+                           questionMinH = 34.0f, summaryMinH = 110.0f, lineMinH = 18.0f,
+                           cardMinH = 320.0f, padX = 16.0f, padTop = 12.0f, footerH = 18.0f, footerPad = 10.0f;
+
+    static Font titleFont()            { return Theme::font (19.0f, true); }
+    static Font questionFont()         { return Theme::font (12.5f); }
+    static Font summaryFont()          { return Theme::font (14.0f); }
+    static Font lineFont (int cards)   { return Theme::mono (cards > 3 ? 11.5f : 12.5f); }
+
+    static bool badgeOnOwnRow (const Card& c, float innerW)
+    {
+        return GlyphArrangement::getStringWidth (titleFont(), c.title) + 10.0f + badgeW > innerW;
+    }
+
+    /** A detail line that fits on one row when squeezed no narrower than
+        lineMinScale is drawn that way, as it always was; a longer one wraps. */
+    static constexpr float lineMinScale = 0.75f;
+    bool lineFitsSqueezed (const String& l, float innerW) const
+    {
+        return GlyphArrangement::getStringWidth (lineFont (numCards), l) * lineMinScale <= innerW;
+    }
+
+    static String summaryText (const Card& c) { return c.v == Verdict::notRun ? String ("Not run.") : c.summary; }
+
+    float cardHeight (const Card& c, float cardW) const
+    {
+        const float innerW = cardW - 2 * padX;
+        float h = 4.0f + padTop + titleH + (badgeOnOwnRow (c, innerW) ? badgeRowH : 0.0f);
+        h += jmax (questionMinH, textHeight (c.question, questionFont(), innerW) + 4.0f);
+        h += jmax (summaryMin(), textHeight (summaryText (c), summaryFont(), innerW) + 6.0f);
+        for (auto& l : c.lines)
+            h += lineFitsSqueezed (l, innerW) ? lineMinH
+                                              : jmax (lineMinH, textHeight (l, lineFont (numCards), innerW) + 2.0f);
+        h += 8.0f + footerH + footerPad;
+        return compact ? h : jmax (cardMinH, h);
+    }
+
+    void drawCard (Graphics& g, int i, const Card& c, Rectangle<float> card) const
+    {
+        g.setColour (hover == i ? Theme::raised : Theme::surface);
+        g.fillRoundedRectangle (card, 6.0f);
+        g.setColour (Theme::verdictColour (c.v));
+        g.fillRoundedRectangle (card.removeFromTop (4.0f), 2.0f);
+
+        auto in = card.reduced (padX, padTop);
+        const float innerW = in.getWidth();
+        auto top = in.removeFromTop (titleH);
+        g.setColour (Theme::ink);
+        g.setFont (titleFont());
+        g.drawText (c.title, top, Justification::centredLeft, true);
+        if (badgeOnOwnRow (c, innerW))
+        {
+            // too narrow for both on one line: the badge goes under the title
+            auto badgeRow = in.removeFromTop (badgeRowH);
+            Theme::drawBadge (g, badgeRow.removeFromLeft (jmin (badgeW, innerW)).reduced (0, 3).translated (0, -2), c.v);
+        }
+        else
+        {
+            Theme::drawBadge (g, top.removeFromRight (badgeW).reduced (0, 3), c.v);
+        }
+
+        auto draw = [&] (const String& text, const Font& f, Colour colour, float minH, float pad)
+        {
+            auto tl = wrapped (text, f, colour, innerW);
+            auto area = in.removeFromTop (jmax (minH, tl.getHeight() + pad));
+            tl.draw (g, area.withHeight (tl.getHeight()));
+            return area;
+        };
+
+        draw (c.question, questionFont(), Theme::inkDim, questionMinH, 4.0f);
+        draw (summaryText (c), summaryFont(), Theme::ink, summaryMin(), 6.0f);
+        for (auto& l : c.lines)
+        {
+            if (lineFitsSqueezed (l, innerW))
+            {
+                // as before: one line, squeezed a little if need be
+                g.setFont (lineFont (numCards));
+                g.setColour (Theme::inkDim);
+                g.drawFittedText (l, in.removeFromTop (lineMinH).toNearestInt(), Justification::centredLeft, 1, lineMinScale);
+            }
+            else
+            {
+                auto tl = wrapped (l, lineFont (numCards), Theme::inkDim, innerW);
+                auto area = in.removeFromTop (jmax (lineMinH, tl.getHeight() + 2.0f));
+                tl.draw (g, area.withSizeKeepingCentre (innerW, tl.getHeight()));
+            }
+        }
+
+        g.setFont (Theme::font (12.0f));
+        g.setColour (Theme::series[0]);
+        g.drawText ("See the graphs  >", card.reduced (padX, footerPad).removeFromBottom (footerH), Justification::centredRight);
+    }
+
+    float paintOrMeasure (Graphics* gp, float width)
+    {
+        const auto& rp = owner.report;
+        if (rp == nullptr) return 0.0f;
+
+        // Measuring needs no drawing: paint into an image that is never used
+        Image scratch;
+        std::unique_ptr<Graphics> scratchG;
+        if (gp == nullptr)
+        {
+            scratch = Image (Image::ARGB, 1, 1, false);
+            scratchG = std::make_unique<Graphics> (scratch);
+            gp = scratchG.get();
+        }
+        else
+        {
+            settingsLine = {};
+        }
+        auto& g = *gp;
+        const bool measuring = scratchG != nullptr;
+
+    auto r = Rectangle<float> (0, 0, width, 100000.0f).reduced (24, 20);
+
+    // Header
+    g.setColour (Theme::ink);
+    g.setFont (Theme::font (24.0f, true));
+    g.drawText (rp->plugin.name, r.removeFromTop (32), Justification::centredLeft);
+
+    g.setColour (Theme::inkDim);
+    g.setFont (Theme::font (13.5f));
+    String sub = String (rp->isEffect ? "Effect" : "Instrument") + "  -  " + rp->plugin.manufacturerName + "  -  " + rp->plugin.pluginFormatName + " " + rp->plugin.version
+               + "  -  " + rp->started.toString (true, true) + "  -  " + String (rp->secondsTaken, 1) + " s";
+    if (rp->cancelled) sub << "  -  STOPPED before the end: results are partial";
+    g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
+    g.drawText (rp->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
+
+    if (rp->error.isEmpty() && ! rp->pluginSettings.params.empty())
+    {
+        // the settings the tests ran with; opens the Settings tab
+        const auto& ps = rp->pluginSettings;
+        const int changed = ps.numChanged();
+        String line = "Settings: " + (changed == 0 ? String ("all ") + String ((int) ps.params.size()) + " parameters at default"
+                                                   : String (changed) + " changed from default (" + ps.changedList (4) + ")");
+        if (ps.program.isNotEmpty()) line << "  -  program \"" << ps.program << "\"";
+        line << "   >";
+        auto row = r.removeFromTop (24).withTrimmedTop (4);
+        g.setFont (Theme::font (13.5f, changed > 0));
+        g.setColour (hover == 99 ? Theme::ink : Theme::series[0]);
+        const float textW = jmin (row.getWidth(), GlyphArrangement::getStringWidth (g.getCurrentFont(), line) + 4.0f);
+        if (! measuring) { settingsLine = row.withWidth (textW); settingsTip = line.dropLastCharacters (4); }
+        g.drawText (line, row, Justification::centredLeft, true);
+    }
+
+    r.removeFromTop (14);
+    auto overallRow = r.removeFromTop (40);
+    g.setColour (Theme::ink);
+    g.setFont (Theme::font (16.0f, true));
+    g.drawText ("Overall", overallRow.removeFromLeft (80), Justification::centredLeft);
+    Theme::drawBadge (g, overallRow.removeFromLeft (120).reduced (0, 4), rp->overall(), 15.0f);
+
+    if (rp->stateNotRestored.size() > 0)
+    {
+        // a note about the plug-in, not a verdict: it doesn't change Overall
+        auto note = overallRow.withTrimmedLeft (20.0f);
+        g.setColour (Theme::warning);
+        g.fillRect (note.removeFromLeft (4.0f).reduced (0, 2));
+        g.setColour (Theme::ink);
+        g.setFont (Theme::font (13.5f));
+        g.drawFittedText ("Note: " + rp->stateNote(), note.withTrimmedLeft (10.0f).toNearestInt(), Justification::centredLeft, 2, 0.9f);
+    }
+
+    if (rp->error.isNotEmpty())
+    {
+        g.setColour (Theme::critical);
+        g.drawFittedText (rp->error, r.removeFromTop (60).toNearestInt(), Justification::topLeft, 3);
+        return r.getY() + 20.0f;
+    }
+
+    r.removeFromTop (18);
+
+    // Three cards, four for an effect
+    Card c[4];
+    numCards = rp->isEffect ? 4 : 3;
+
+    c[0] = { "Aliasing", rp->isEffect ? "Does the effect add energy that isn't a harmonic of the input tone?"
+                                          : "Does the instrument make energy that isn't a harmonic of the note?", rp->aliasing.verdict, rp->aliasing.summary, {} };
+    for (size_t i = 0; i < rp->aliasing.rates.size(); ++i)
+    {
+        auto& rate = rp->aliasing.rates[i];
+        const AliasNote* w = nullptr;
+        for (auto& n : rate.notes) if (! n.silent && (w == nullptr || n.worstSpurDbc > w->worstSpurDbc)) w = &n;
+        c[0].lines.add (String (rate.sampleRate / 1000.0, 1) + " kHz:  "
+                        + (w == nullptr ? String ("silent")
+                           : w->belowFloor() ? "below the " + String (roundToInt (w->floorDbc + 6.0f)) + " dBc floor"
+                                             : "worst " + String (w->worstSpurDbc, 1) + " dBc on " + MidiMessage::getMidiNoteName (w->note, true, true, 4)));
+    }
+
+    c[1] = { "Denormals", rp->isEffect ? "Does it slow down, or leave tiny values behind, once the input stops?"
+                                                : "Does it slow down, or leave tiny values behind, once a note dies away?", rp->denormals.verdict, rp->denormals.summary, {} };
+    if (rp->denormals.verdict != Verdict::notRun)
+    {
+        auto& d = rp->denormals;
+        c[1].lines.add ("Tail block, FTZ off/on:  " + String (roundToInt (d.tailMicros)) + " / " + String (roundToInt (d.tailMicrosFTZ)) + " us");
+        c[1].lines.add ("Denormal samples in output:  " + String (d.subnormalOutputSamples));
+        c[1].lines.add (d.silentAfterSeconds >= 0 ? "Silent " + String (d.silentAfterSeconds - d.noteOffSeconds, 2) + " s after note-off"
+                                                  : String ("Never reaches exact silence"));
+    }
+
+    c[2] = { "NaN / Inf", "Does any output sample ever stop being a number?", rp->nan.verdict, rp->nan.summary, {} };
+    if (rp->nan.verdict != Verdict::notRun)
+    {
+        int f = 0, w = 0, p = 0;
+        for (auto& k : rp->nan.cases) { if (k.verdict == Verdict::fail) ++f; else if (k.verdict == Verdict::warn) ++w; else ++p; }
+        c[2].lines.add (String (p) + " cases clean,  " + String (w) + " blew up,  " + String (f) + " NaN/Inf");
+        c[2].lines.add (String ((double) rp->nan.samplesChecked / 1.0e6, 1) + " million samples checked");
+    }
+
+    if (rp->isEffect)
+    {
+        auto& rs = rp->response;
+        c[3] = { "Response", "Which frequencies does it boost, cut or shift in phase?", rs.verdict, rs.summary, {} };
+        for (auto& rr : rs.rates)
+        {
+            if (rr.peakOffset.empty()) continue;
+            c[3].lines.add (String (rr.sampleRate / 1000.0, 1) + " kHz:  latency " + String (rr.reportedLatency)
+                            + (rr.peakOffset[0] == 0 ? String (", lines up")
+                                                     : ", peak " + String (rr.peakOffset[0] > 0 ? "+" : "") + String (rr.peakOffset[0])));
+        }
+    }
+
+    const float gap = 16.0f;
+    int cols = numCards;
+    if ((r.getWidth() - (float) (cols - 1) * gap) / (float) cols < minCardWidth)
+        cols = 2;
+    compact = cols < numCards;
+    const float w = (r.getWidth() - (float) (cols - 1) * gap) / (float) cols;
+
+    float y = r.getY();
+    for (int row = 0; row * cols < numCards; ++row)
+    {
+        const int first = row * cols, last = jmin (numCards, first + cols);
+        float h = 0.0f;
+        for (int i = first; i < last; ++i) h = jmax (h, cardHeight (c[i], w));
+
+        for (int i = first; i < last; ++i)
+        {
+            auto card = Rectangle<float> (r.getX() + (float) (i - first) * (w + gap), y, w, h);
+            if (! measuring)
+            {
+                cards[i] = card;
+                tips[i] = c[i].title + ": " + verdictName (c[i].v) + "\n" + c[i].question + "\n\n" + summaryText (c[i])
+                        + (c[i].lines.isEmpty() ? String() : "\n\n" + c[i].lines.joinIntoString ("\n"));
+                drawCard (g, i, c[i], card);
+            }
+        }
+        y += h + gap;
+    }
+
+    return y - gap + 20.0f;
+    }
+};
+
+//==============================================================================
+SummaryView::SummaryView() : content (std::make_unique<Content> (*this))
+{
+    viewport.setViewedComponent (content.get(), false);
+    viewport.setScrollBarsShown (true, false);
+    addChildComponent (viewport);
 }
+
+SummaryView::~SummaryView() = default;
 
 void SummaryView::setReport (std::shared_ptr<const TestReport> r)
 {
     report = std::move (r);
-    numCards = report != nullptr && report->isEffect ? 4 : 3;
-    hover = -1;
+    content->reset();
+    resized();
     repaint();
+    content->repaint();
+}
+
+void SummaryView::resized()
+{
+    viewport.setBounds (getLocalBounds());
+    viewport.setVisible (report != nullptr);
+    if (report == nullptr) return;
+
+    // the scroll bar takes width only when the page is taller than the view
+    int w = getWidth();
+    int h = content->layoutHeight (w);
+    if (h > getHeight())
+    {
+        w = jmax (100, w - viewport.getScrollBarThickness());
+        h = content->layoutHeight (w);
+    }
+    content->setSize (w, jmax (getHeight(), h));
 }
 
 void SummaryView::paint (Graphics& g)
@@ -35,174 +401,5 @@ void SummaryView::paint (Graphics& g)
                        "modulation, noise and pitch-shifting.");
         return;
     }
-
     g.fillAll (Theme::page);
-    auto r = getLocalBounds().toFloat().reduced (24, 20);
-
-    // Header
-    g.setColour (Theme::ink);
-    g.setFont (Theme::font (24.0f, true));
-    g.drawText (report->plugin.name, r.removeFromTop (32), Justification::centredLeft);
-
-    g.setColour (Theme::inkDim);
-    g.setFont (Theme::font (13.5f));
-    String sub = String (report->isEffect ? "Effect" : "Instrument") + "  -  " + report->plugin.manufacturerName + "  -  " + report->plugin.pluginFormatName + " " + report->plugin.version
-               + "  -  " + report->started.toString (true, true) + "  -  " + String (report->secondsTaken, 1) + " s";
-    if (report->cancelled) sub << "  -  STOPPED before the end: results are partial";
-    g.drawText (sub, r.removeFromTop (20), Justification::centredLeft);
-    g.drawText (report->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
-
-    settingsLine = {};
-    if (report->error.isEmpty() && ! report->pluginSettings.params.empty())
-    {
-        // the settings the tests ran with; opens the Settings tab
-        const auto& ps = report->pluginSettings;
-        const int changed = ps.numChanged();
-        String line = "Settings: " + (changed == 0 ? String ("all ") + String ((int) ps.params.size()) + " parameters at default"
-                                                   : String (changed) + " changed from default (" + ps.changedList (4) + ")");
-        if (ps.program.isNotEmpty()) line << "  -  program \"" << ps.program << "\"";
-        line << "   >";
-        auto row = r.removeFromTop (24).withTrimmedTop (4);
-        g.setFont (Theme::font (13.5f, changed > 0));
-        g.setColour (hover == 99 ? Theme::ink : Theme::series[0]);
-        const float textW = jmin (row.getWidth(), GlyphArrangement::getStringWidth (g.getCurrentFont(), line) + 4.0f);
-        settingsLine = row.withWidth (textW);
-        g.drawText (line, row, Justification::centredLeft, true);
-    }
-
-    r.removeFromTop (14);
-    auto overallRow = r.removeFromTop (40);
-    g.setColour (Theme::ink);
-    g.setFont (Theme::font (16.0f, true));
-    g.drawText ("Overall", overallRow.removeFromLeft (80), Justification::centredLeft);
-    Theme::drawBadge (g, overallRow.removeFromLeft (120).reduced (0, 4), report->overall(), 15.0f);
-
-    if (report->stateNotRestored.size() > 0)
-    {
-        // a note about the plug-in, not a verdict: it doesn't change Overall
-        auto note = overallRow.withTrimmedLeft (20.0f);
-        g.setColour (Theme::warning);
-        g.fillRect (note.removeFromLeft (4.0f).reduced (0, 2));
-        g.setColour (Theme::ink);
-        g.setFont (Theme::font (13.5f));
-        g.drawFittedText ("Note: " + report->stateNote(), note.withTrimmedLeft (10.0f).toNearestInt(), Justification::centredLeft, 2, 0.9f);
-    }
-
-    if (report->error.isNotEmpty())
-    {
-        g.setColour (Theme::critical);
-        g.drawFittedText (report->error, r.removeFromTop (60).toNearestInt(), Justification::topLeft, 3);
-        return;
-    }
-
-    r.removeFromTop (18);
-
-    // Three cards, four for an effect
-    struct Card { String title, question; Verdict v; String summary; StringArray lines; };
-    Card c[4];
-    numCards = report->isEffect ? 4 : 3;
-
-    c[0] = { "Aliasing", report->isEffect ? "Does the effect add energy that isn't a harmonic of the input tone?"
-                                          : "Does the instrument make energy that isn't a harmonic of the note?", report->aliasing.verdict, report->aliasing.summary, {} };
-    for (size_t i = 0; i < report->aliasing.rates.size(); ++i)
-    {
-        auto& rate = report->aliasing.rates[i];
-        const AliasNote* w = nullptr;
-        for (auto& n : rate.notes) if (! n.silent && (w == nullptr || n.worstSpurDbc > w->worstSpurDbc)) w = &n;
-        c[0].lines.add (String (rate.sampleRate / 1000.0, 1) + " kHz:  "
-                        + (w == nullptr ? String ("silent")
-                           : w->belowFloor() ? "below the " + String (roundToInt (w->floorDbc + 6.0f)) + " dBc floor"
-                                             : "worst " + String (w->worstSpurDbc, 1) + " dBc on " + MidiMessage::getMidiNoteName (w->note, true, true, 4)));
-    }
-
-    c[1] = { "Denormals", report->isEffect ? "Does it slow down, or leave tiny values behind, once the input stops?"
-                                                : "Does it slow down, or leave tiny values behind, once a note dies away?", report->denormals.verdict, report->denormals.summary, {} };
-    if (report->denormals.verdict != Verdict::notRun)
-    {
-        auto& d = report->denormals;
-        c[1].lines.add ("Tail block, FTZ off/on:  " + String (roundToInt (d.tailMicros)) + " / " + String (roundToInt (d.tailMicrosFTZ)) + " us");
-        c[1].lines.add ("Denormal samples in output:  " + String (d.subnormalOutputSamples));
-        c[1].lines.add (d.silentAfterSeconds >= 0 ? "Silent " + String (d.silentAfterSeconds - d.noteOffSeconds, 2) + " s after note-off"
-                                                  : String ("Never reaches exact silence"));
-    }
-
-    c[2] = { "NaN / Inf", "Does any output sample ever stop being a number?", report->nan.verdict, report->nan.summary, {} };
-    if (report->nan.verdict != Verdict::notRun)
-    {
-        int f = 0, w = 0, p = 0;
-        for (auto& k : report->nan.cases) { if (k.verdict == Verdict::fail) ++f; else if (k.verdict == Verdict::warn) ++w; else ++p; }
-        c[2].lines.add (String (p) + " cases clean,  " + String (w) + " blew up,  " + String (f) + " NaN/Inf");
-        c[2].lines.add (String ((double) report->nan.samplesChecked / 1.0e6, 1) + " million samples checked");
-    }
-
-    if (report->isEffect)
-    {
-        auto& rs = report->response;
-        c[3] = { "Response", "Which frequencies does it boost, cut or shift in phase?", rs.verdict, rs.summary, {} };
-        for (auto& rr : rs.rates)
-        {
-            if (rr.peakOffset.empty()) continue;
-            c[3].lines.add (String (rr.sampleRate / 1000.0, 1) + " kHz:  latency " + String (rr.reportedLatency)
-                            + (rr.peakOffset[0] == 0 ? String (", lines up")
-                                                     : ", peak " + String (rr.peakOffset[0] > 0 ? "+" : "") + String (rr.peakOffset[0])));
-        }
-    }
-
-    const float gap = 16.0f;
-    const float w = (r.getWidth() - (float) (numCards - 1) * gap) / (float) numCards;
-    const float h = jmin (320.0f, r.getHeight());
-
-    for (int i = 0; i < numCards; ++i)
-    {
-        auto card = Rectangle<float> (r.getX() + i * (w + gap), r.getY(), w, h);
-        cards[i] = card;
-
-        g.setColour (hover == i ? Theme::raised : Theme::surface);
-        g.fillRoundedRectangle (card, 6.0f);
-        g.setColour (Theme::verdictColour (c[i].v));
-        g.fillRoundedRectangle (card.removeFromTop (4.0f), 2.0f);
-
-        auto in = card.reduced (16, 12);
-        auto top = in.removeFromTop (30);
-        g.setColour (Theme::ink);
-        g.setFont (Theme::font (19.0f, true));
-        g.drawText (c[i].title, top, Justification::centredLeft);
-        Theme::drawBadge (g, top.removeFromRight (92).reduced (0, 3), c[i].v);
-
-        g.setColour (Theme::inkDim);
-        g.setFont (Theme::font (12.5f));
-        g.drawFittedText (c[i].question, in.removeFromTop (34).toNearestInt(), Justification::topLeft, 2, 1.0f);
-
-        g.setColour (Theme::ink);
-        g.setFont (Theme::font (14.0f));
-        g.drawFittedText (c[i].v == Verdict::notRun ? String ("Not run.") : c[i].summary,
-                          in.removeFromTop (110).toNearestInt(), Justification::topLeft, 6, 1.0f);
-
-        g.setFont (Theme::mono (numCards > 3 ? 11.5f : 12.5f));
-        g.setColour (Theme::inkDim);
-        for (auto& l : c[i].lines)
-            g.drawFittedText (l, in.removeFromTop (18).toNearestInt(), Justification::centredLeft, 1, 0.75f);
-
-        g.setFont (Theme::font (12.0f));
-        g.setColour (Theme::series[0]);
-        g.drawText ("See the graphs  >", card.reduced (16, 10).removeFromBottom (18), Justification::centredRight);
-    }
-}
-
-void SummaryView::mouseMove (const MouseEvent& e)
-{
-    int h = -1;
-    for (int i = 0; i < numCards; ++i) if (cards[i].contains (e.position)) h = i;
-    if (settingsLine.contains (e.position)) h = 99;
-    if (h != hover) { hover = h; repaint(); }
-    setMouseCursor (hover >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
-}
-
-void SummaryView::mouseUp (const MouseEvent& e)
-{
-    for (int i = 0; i < numCards; ++i)
-        if (cards[i].contains (e.position) && onOpenTab)
-            onOpenTab (i + 1);
-    if (settingsLine.contains (e.position) && onOpenTab)
-        onOpenTab (5);
 }
