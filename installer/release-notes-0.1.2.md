@@ -47,5 +47,5 @@ sudo rm -rf /Applications/TestRig.app /usr/local/bin/TestRigCli
 SHA-256 of `TestRig-0.1.2.pkg`:
 
 ```
-__SHA256__
+e245b433cab1d7b14a982a9cbbd6cdc8e7755ce59ceff75a57566d4e1025c8b6
 ```
