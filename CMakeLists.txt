@@ -89,7 +89,8 @@ set(ENGINE_SOURCES
     Source/HarmonicAnalysis.cpp
     Source/FreqResponse.cpp
     Source/ReportText.cpp
-    Source/PluginScan.cpp)
+    Source/PluginScan.cpp
+    Source/BuildInfo.cpp)
 
 # Audio Units are macOS-only: Windows hosts VST3 only
 if(APPLE)
@@ -98,10 +99,32 @@ else()
     set(_host_au JUCE_PLUGINHOST_AU=0)
 endif()
 set(HOST_DEFINITIONS
+    TESTRIG_VERSION="${APP_VERSION}"
     JUCE_PLUGINHOST_VST3=1
     ${_host_au}
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0)
+
+#-----------------------------------------------------------------------------
+# The git commit, for the About box and TestRigCli --version: stamped on every
+# build (so it is the commit built, not the one configured at), rewritten only
+# when it changes. Also run once now, so the header exists. (As WornVinyl.)
+#-----------------------------------------------------------------------------
+find_package(Git QUIET)
+set(TESTRIG_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(TESTRIG_GIT_HEADER "${TESTRIG_GENERATED_DIR}/TestRigGitVersion.h")
+set(_testrig_git_cmd "${CMAKE_COMMAND}" "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUT=${TESTRIG_GIT_HEADER}"
+    "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/git-version.cmake")
+file(MAKE_DIRECTORY "${TESTRIG_GENERATED_DIR}")
+execute_process(COMMAND ${_testrig_git_cmd})
+add_custom_target(TestRigGitVersion
+    COMMAND ${_testrig_git_cmd}
+    BYPRODUCTS "${TESTRIG_GIT_HEADER}"
+    COMMENT "TestRig: stamping the git commit for About and --version"
+    VERBATIM)
+
+# The icon, for the About box
+juce_add_binary_data(TestRigResources SOURCES Resources/TestRigIcon.svg)
 
 #-----------------------------------------------------------------------------
 # The app
@@ -128,14 +151,19 @@ target_sources(TestRig PRIVATE
     Source/ResponseView.cpp
     Source/SettingsView.cpp
     Source/PdfWriter.cpp
-    Source/ReportPdf.cpp)
+    Source/ReportPdf.cpp
+    Source/AboutBox.cpp)
 
 target_compile_definitions(TestRig PRIVATE
     ${HOST_DEFINITIONS}
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:TestRig,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:TestRig,JUCE_VERSION>")
 
+add_dependencies(TestRig TestRigGitVersion)
+target_include_directories(TestRig PRIVATE "${TESTRIG_GENERATED_DIR}")
+
 target_link_libraries(TestRig PRIVATE
+    TestRigResources
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_dsp
@@ -150,6 +178,8 @@ target_link_libraries(TestRig PRIVATE
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigCli PRODUCT_NAME "TestRigCli")
 target_sources(TestRigCli PRIVATE ${ENGINE_SOURCES} tools/TestRigCli.cpp)
+add_dependencies(TestRigCli TestRigGitVersion)
+target_include_directories(TestRigCli PRIVATE "${TESTRIG_GENERATED_DIR}")
 target_compile_definitions(TestRigCli PRIVATE ${HOST_DEFINITIONS}
     JUCE_MODAL_LOOPS_PERMITTED=1)   # pumps the message loop while a plug-in loads
 target_link_libraries(TestRigCli PRIVATE
@@ -263,6 +293,11 @@ if(TESTRIG_FIXTURE)
                      "-DEXPECT=^VST3 instrument  FaultySynth @@^VST3 effect      FaultyFX @@^2 plug-ins: 1 instrument, 1 effect"
                      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/run-cli-test.cmake")
     set_tests_properties(list-finds-fixtures PROPERTIES TIMEOUT 300)
+
+    add_test(NAME cli-version
+             COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:TestRigCli>" "-DPLUGIN=--version" "-DARGS="
+                     "-DEXPECT_EXIT=0" "-DEXPECT=^TestRig ${APP_VERSION} \\("
+                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/run-cli-test.cmake")
 
     testrig_cli_test(faultyfx-lowpass-passes FaultyFX 0
         "--only@@response@@--set@@Drive=0@@--set@@Denormal trap=0@@--set@@Latency lie=0@@--set@@Tone=0.5" "^Response  \\[PASS\\]")

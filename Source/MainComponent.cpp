@@ -745,3 +745,17 @@ void MainComponent::resized()
     left.removeFromBottom (10);
     picker->setBounds (left);
 }
+
+//==============================================================================
+void MainComponent::showAbout()
+{
+    if (about != nullptr && about->isShowing())
+        return;
+    about = std::make_unique<AboutBox>();
+    about->onClose = [sp = SafePointer<MainComponent> (this)]
+    {
+        // not deleted from inside its own callback
+        MessageManager::callAsync ([sp] { if (sp != nullptr) sp->about.reset(); });
+    };
+    about->showOver (*this);
+}

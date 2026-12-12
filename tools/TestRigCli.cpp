@@ -22,6 +22,7 @@
 #include "../Source/TestRunner.h"
 #include "../Source/ReportText.h"
 #include "../Source/PluginScan.h"
+#include "../Source/BuildInfo.h"
 #include <iostream>
 
 using namespace juce;
@@ -84,6 +85,12 @@ int main (int argc, char* argv[])
     StringArray args;
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
 
+    if (args.contains ("--version"))
+    {
+        std::cout << BuildInfo::oneLine() << "\n";
+        return 0;
+    }
+
     if (args.contains ("--list"))
         return listPlugins (args);
 
@@ -91,7 +98,8 @@ int main (int argc, char* argv[])
     {
         std::cerr << "usage: TestRigCli <plugin.vst3|.component|AU id> [--rates 44100,96000] [--block 512] [--notes 36-108] [--step 1]\n"
                      "                   [--tail 20] [--only aliasing,denormals,nan,response] [--sweep 3] [--params 256] [--level -6] [--set Name=0.5] [--csv folder] [--settle 2]\n"
-                     "       TestRigCli --list [--path <folder>]...   list the plug-ins found (with --path: VST3s in those folders only)\n";
+                     "       TestRigCli --list [--path <folder>]...   list the plug-ins found (with --path: VST3s in those folders only)\n"
+                     "       TestRigCli --version\n";
         return 2;
     }
 

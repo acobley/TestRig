@@ -118,6 +118,14 @@ missing `ScopedNoDenormals`. Rosetta translates the x86 code to ARM, so it
 is unlikely to reproduce Intel's timing either. Run the Windows build (or
 `TestRigCli.exe`) on a PC for real x86 numbers.
 
+**Help > About TestRig** (on macOS also TestRig > About TestRig) opens an
+About box over the window, laid out as WornVinyl's: the version, the git
+commit it was built from (and branch, and whether the tree had local
+changes), when it was compiled, the platform and architecture, what it
+hosts, the JUCE version, where it is running from, and the authors. Any
+click, Escape or Close closes it. `TestRigCli --version` prints the same in
+one line.
+
 ## Command line
 
 ```sh

@@ -49,7 +49,9 @@ Command line
 ------------
     TestRigCli.exe "C:\Program Files\Common Files\VST3\Some Synth.vst3" --csv reports
 
-Run TestRigCli.exe with no arguments for the options. It exits 0 when the
+Run TestRigCli.exe with no arguments for the options; --version prints
+the version and the commit it was built from (Help > About TestRig in the
+app shows the same). It exits 0 when the
 plug-in passes, 1 when it fails and 2 when it couldn't run the tests.
 
 Denormal timings

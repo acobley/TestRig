@@ -3,6 +3,7 @@
 #include "PluginPicker.h"
 #include "Views.h"
 #include "TestRunner.h"
+#include "AboutBox.h"
 
 //==============================================================================
 /** The window's content: instrument list and settings on the left, result
@@ -23,7 +24,11 @@ public:
         optionally save the report and quit. */
     void runFromCommandLine (const juce::StringArray& args);
 
+    /** Help > About TestRig: the About box over this window. */
+    void showAbout();
+
 private:
+    std::unique_ptr<AboutBox> about;
     class RunThread;
     class EditorWindow;
 

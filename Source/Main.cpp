@@ -19,8 +19,41 @@ public:
         if (auto* mc = dynamic_cast<MainComponent*> (mainWindow->getContentComponent()))
             juce::MessageManager::callAsync ([mc, args] { mc->runFromCommandLine (args); });
     }
-    void shutdown() override                               { mainWindow.reset(); }
+    void shutdown() override
+    {
+       #if JUCE_MAC
+        juce::MenuBarModel::setMacMainMenu (nullptr);
+       #endif
+        mainWindow.reset();
+    }
     void systemRequestedQuit() override                    { quit(); }
+
+    //==========================================================================
+    /** The menus: Help > About TestRig. On macOS the app menu has About
+        TestRig too (the Mac convention); on Windows the menu bar is in the
+        window, above the content. */
+    class Menus final : public juce::MenuBarModel
+    {
+    public:
+        std::function<void()> onAbout;
+
+        juce::StringArray getMenuBarNames() override { return { "Help" }; }
+
+        juce::PopupMenu getMenuForIndex (int, const juce::String&) override
+        {
+            juce::PopupMenu m;
+            m.addItem (aboutId, "About TestRig");
+            return m;
+        }
+
+        void menuItemSelected (int id, int) override
+        {
+            if (id == aboutId && onAbout)
+                onAbout();
+        }
+
+        static constexpr int aboutId = 1;
+    };
 
     class MainWindow final : public juce::DocumentWindow
     {
@@ -28,6 +61,19 @@ public:
         explicit MainWindow (const juce::String& name)
             : DocumentWindow (name, Theme::page, DocumentWindow::allButtons)
         {
+            menus.onAbout = [this]
+            {
+                if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
+                    mc->showAbout();
+            };
+           #if JUCE_MAC
+            juce::PopupMenu appleItems;
+            appleItems.addItem (Menus::aboutId, "About TestRig");
+            juce::MenuBarModel::setMacMainMenu (&menus, &appleItems);
+           #else
+            setMenuBar (&menus);   // before the content, so the window grows to hold both
+           #endif
+
             setUsingNativeTitleBar (true);
             setContentOwned (new MainComponent(), true);
             setResizable (true, true);
@@ -69,7 +115,17 @@ public:
             setBounds (inner.withSizeKeepingCentre (w, h));
         }
 
+        ~MainWindow() override
+        {
+           #if ! JUCE_MAC
+            setMenuBar (nullptr);
+           #endif
+        }
+
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+
+    private:
+        Menus menus;
     };
 
 private:
