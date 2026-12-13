@@ -74,5 +74,5 @@ On Windows: Settings > Apps > Installed apps > TestRig > Uninstall.
 SHA-256 of `TestRig-0.1.4.pkg`:
 
 ```
-__SHA256__
+3d336a50dd4fd77cc6da29fa1e63c9ca4feec2a743927d52a30c6c42d4016687
 ```
