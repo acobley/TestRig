@@ -75,6 +75,18 @@ endif()
 # JUCE's VST3 MIDI CC mapping bug (cmake/patch-juce.cmake, as in SimpleDaw)
 execute_process(COMMAND "${CMAKE_COMMAND}" -DJUCE_SRC=${_juce_src} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-juce.cmake")
 
+# The same script gives TestRig a hosted VST3's edit controller, for its
+# parameters' read-only flag: used only if the patch is in. The VST3 SDK's
+# interface headers (JUCE's copy) declare ParameterInfo.
+file(READ "${_juce_src}/modules/juce_audio_processors/utilities/juce_ExtensionsVisitor.h" _ev_text)
+string(FIND "${_ev_text}" "getIEditControllerPtr" _ev_at)
+if(_ev_at GREATER -1)
+    set(_vst3_edit_controller TESTRIG_VST3_EDIT_CONTROLLER=1)
+else()
+    set(_vst3_edit_controller TESTRIG_VST3_EDIT_CONTROLLER=0)
+endif()
+set(VST3_SDK_INCLUDE "${_juce_src}/modules/juce_audio_processors/format_types/VST3_SDK")
+
 if(NOT MSVC)
     foreach(ext cpp mm)
         set_source_files_properties(
@@ -87,6 +99,7 @@ endif()
 set(ENGINE_SOURCES
     Source/TestRunner.cpp
     Source/ExtInput.cpp
+    Source/ParamFlags.cpp
     Source/HarmonicAnalysis.cpp
     Source/DistortionAnalysis.cpp
     Source/FreqResponse.cpp
@@ -103,6 +116,7 @@ endif()
 set(HOST_DEFINITIONS
     TESTRIG_VERSION="${APP_VERSION}"
     JUCE_PLUGINHOST_VST3=1
+    ${_vst3_edit_controller}
     ${_host_au}
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0)
@@ -165,6 +179,7 @@ target_compile_definitions(TestRig PRIVATE
 
 add_dependencies(TestRig TestRigGitVersion)
 target_include_directories(TestRig PRIVATE "${TESTRIG_GENERATED_DIR}")
+target_include_directories(TestRig SYSTEM PRIVATE "${VST3_SDK_INCLUDE}")
 
 target_link_libraries(TestRig PRIVATE
     TestRigResources
@@ -184,6 +199,7 @@ juce_add_console_app(TestRigCli PRODUCT_NAME "TestRigCli")
 target_sources(TestRigCli PRIVATE ${ENGINE_SOURCES} tools/TestRigCli.cpp)
 add_dependencies(TestRigCli TestRigGitVersion)
 target_include_directories(TestRigCli PRIVATE "${TESTRIG_GENERATED_DIR}")
+target_include_directories(TestRigCli SYSTEM PRIVATE "${VST3_SDK_INCLUDE}")
 target_compile_definitions(TestRigCli PRIVATE ${HOST_DEFINITIONS}
     JUCE_MODAL_LOOPS_PERMITTED=1)   # pumps the message loop while a plug-in loads
 target_link_libraries(TestRigCli PRIVATE
@@ -301,7 +317,7 @@ if(TESTRIG_FIXTURE)
         "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0" "^Denormals \\[PASS\\]")
     testrig_cli_test(faultysynth-state-restored FaultySynth 0
         "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0@@--set@@Not saved=1"
-        "^OVERALL: PASS@@didn't bring back: Not saved \\(High -> Low\\)@@^After the run: Denormal trap = Off@@^After the run: Not saved = High@@^    Not saved = High  \\(default Low\\)")
+        "^OVERALL: PASS@@didn't bring back: Not saved \\(High -> Low\\)\\. TestRig set it back@@^    1 read-only \\(live\\).*: Meter@@^After the run: Denormal trap = Off@@^After the run: Not saved = High@@^    Not saved = High  \\(default Low\\)")
     testrig_cli_test(faultyfx-fails FaultyFX 1
         "--step@@6@@--tail@@8" "^OVERALL: FAIL")
     testrig_cli_test(faultyfx-honest-passes FaultyFX 0

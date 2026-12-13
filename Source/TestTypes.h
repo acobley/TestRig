@@ -283,6 +283,7 @@ struct ParamSetting
     bool isBypass = false;
     bool automatable = true;                // false: a host can't automate it (it's still a setting)
     bool setForTest = false;                // TestRig changed it for the run (ExtInput::Profile), and put it back after
+    bool readOnly = false;                  // a meter or live readout the plug-in writes itself: never "changed", not state
 };
 
 /** The plug-in's settings as tested: every parameter, taken once the

@@ -18,18 +18,24 @@ String settingsText (const PluginSettings& ps)
     for (auto& p : ps.params)
         if (p.changed)
             s << "    " << p.name << " = " << p.valueText << "  (default " << p.defaultText << ")" << (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? "  [bypass]" : "") << (p.automatable ? "" : "  [not automatable]") << (p.setForTest ? "  [set by TestRig for the external input]" : "") << "\n";
-    if (shown - changed > 0)
-        s << "    " << (shown - changed) << (changed > 0 ? " other" : "") << " parameter" << (shown - changed == 1 ? "" : "s") << " at default\n";
+    StringArray live;
+    for (auto& p : ps.params)
+        if (p.readOnly) live.add (p.name);
+    const int atDefault = shown - changed - live.size();
+    if (atDefault > 0)
+        s << "    " << atDefault << (changed > 0 ? " other" : "") << " parameter" << (atDefault == 1 ? "" : "s") << " at default\n";
+    if (! live.isEmpty())
+        s << "    " << live.size() << " read-only (live), set by the plug-in as it plays and not part of its state: " << live.joinIntoString (", ") << "\n";
     return s;
 }
 
 String settingsCsv (const TestReport& r)
 {
     const auto q = [] (const String& t) { return "\"" + t.replace ("\"", "\"\"") + "\""; };
-    String s ("index,name,value_text,normalised,default_normalised,changed,automatable,set_by_testrig\n");
+    String s ("index,name,value_text,normalised,default_normalised,changed,automatable,set_by_testrig,read_only\n");
     for (auto& p : r.pluginSettings.params)
         s << p.index << "," << q (p.name) << "," << q (p.valueText) << "," << String (p.value, 6) << ","
-          << String (p.defaultValue, 6) << "," << (p.changed ? 1 : 0) << "," << (p.automatable ? 1 : 0) << "," << (p.setForTest ? 1 : 0) << "\n";
+          << String (p.defaultValue, 6) << "," << (p.changed ? 1 : 0) << "," << (p.automatable ? 1 : 0) << "," << (p.setForTest ? 1 : 0) << "," << (p.readOnly ? 1 : 0) << "\n";
     return s;
 }
 
@@ -301,7 +307,7 @@ String paramTable (const std::vector<const ParamSetting*>& params)
     String s ("Parameter\tValue\tDefault\tChanged\n");
     for (auto* p : params)
         s << p->name << (p->isBypass && ! p->name.containsIgnoreCase ("bypass") ? "  (bypass)" : "")
-          << (p->automatable ? "" : "  (not automatable)") << (p->setForTest ? "  (set by TestRig for the external input)" : "")
+          << (p->readOnly ? "  (read-only, live)" : p->automatable ? "" : "  (not automatable)") << (p->setForTest ? "  (set by TestRig for the external input)" : "")
           << "\t" << p->valueText << "\t" << p->defaultText << "\t" << (p->changed ? "yes" : "") << "\n";
     return s;
 }

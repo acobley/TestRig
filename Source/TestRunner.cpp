@@ -3,6 +3,7 @@
 #include "FreqResponse.h"
 #include "DistortionAnalysis.h"
 #include "ExtInput.h"
+#include "ParamFlags.h"
 #include <algorithm>
 #include <random>
 
@@ -223,6 +224,11 @@ void TestRunner::applyProfile (ExtInputResult& r)
         {
             auto* p = params[i];
             if (! p->getName (256).trim().equalsIgnoreCase (c.name)) continue;
+            if (isReadOnly (i))
+            {
+                log ("  (" + prof->label + ": " + c.name + " is read-only; left as it is)");
+                break;
+            }
             const float v = c.text.isEmpty() ? 0.0f : ExtInput::valueForText (*p, c.text);
             if (v < 0)
             {
@@ -256,7 +262,7 @@ void TestRunner::putBackUserState()
         plugin.setStateInformation (userState.getData(), (int) userState.getSize());
     auto& params = plugin.getParameters();
     for (int i = 0; i < params.size() && i < (int) userValues.size(); ++i)
-        if (std::abs (params[i]->getValue() - userValues[(size_t) i]) > paramTolerance)
+        if (! isReadOnly (i) && std::abs (params[i]->getValue() - userValues[(size_t) i]) > paramTolerance)
             params[i]->setValue (userValues[(size_t) i]);
     flushParameters();
 }
@@ -420,10 +426,12 @@ void TestRunner::captureState (TestReport& report)
 
     // Does the chunk bring back everything the user set? Move every parameter
     // that isn't at its default there, let that reach the processor, load the
-    // chunk, and see which ones it left behind.
+    // chunk, and see which ones it left behind. Not the read-only ones: the
+    // plug-in writes those as it plays (a meter, a live cutoff readout), so
+    // they move between any two snapshots, and no host saves or sets them.
     std::vector<int> moved;
     for (int i = 0; i < params.size(); ++i)
-        if (std::abs (originalValues[(size_t) i] - params[i]->getDefaultValue()) > paramTolerance)
+        if (! isReadOnly (i) && std::abs (originalValues[(size_t) i] - params[i]->getDefaultValue()) > paramTolerance)
             moved.push_back (i);
 
     if (! moved.empty() && originalState.getSize() > 0)
@@ -489,7 +497,9 @@ void TestRunner::recordSettings (PluginSettings& out)
         s.defaultValue = p->getDefaultValue();
         s.valueText = withLabel (*p, p->getCurrentValueAsText());
         s.defaultText = withLabel (*p, p->getText (s.defaultValue, 256));
-        s.changed = std::abs (s.value - s.defaultValue) > paramTolerance;
+        s.readOnly = isReadOnly (i);
+        // a read-only value is the plug-in's latest reading, not a setting
+        s.changed = ! s.readOnly && std::abs (s.value - s.defaultValue) > paramTolerance;
         s.isBypass = isBypass;
         s.automatable = p->isAutomatable();
         s.setForTest = std::find (profileParams.begin(), profileParams.end(), i) != profileParams.end();
@@ -507,7 +517,7 @@ void TestRunner::restoreState()
 
     auto& params = plugin.getParameters();
     for (int i = 0; i < params.size() && i < (int) originalValues.size(); ++i)
-        if (std::abs (params[i]->getValue() - originalValues[(size_t) i]) > paramTolerance)
+        if (! isReadOnly (i) && std::abs (params[i]->getValue() - originalValues[(size_t) i]) > paramTolerance)
             params[i]->setValue (originalValues[(size_t) i]);
 }
 
@@ -519,8 +529,8 @@ void TestRunner::logParameters()
     if (params.isEmpty()) { log ("  No parameters."); return; }
 
     StringArray changed;
-    for (auto* p : params)
-        if (std::abs (p->getValue() - p->getDefaultValue()) > paramTolerance)
+    for (int i = 0; i < params.size(); ++i)
+        if (auto* p = params[i]; ! isReadOnly (i) && std::abs (p->getValue() - p->getDefaultValue()) > paramTolerance)
             changed.add (p->getName (64) + " = " + p->getCurrentValueAsText().trim());
 
     constexpr int maxShown = 40;
@@ -685,6 +695,17 @@ void TestRunner::run (TestReport& report)
     {
         report.error = error;
         return;
+    }
+
+    // Meters and live readouts: the plug-in's to set, not TestRig's
+    readOnly = ParamFlags::readOnly (plugin);
+    {
+        StringArray names;
+        for (size_t i = 0; i < readOnly.size(); ++i)
+            if (readOnly[i]) names.add (plugin.getParameters()[(int) i]->getName (64).trim());
+        if (! names.isEmpty())
+            log (String (names.size()) + " read-only parameter" + (names.size() == 1 ? "" : "s") + " (the plug-in sets "
+                 + (names.size() == 1 ? "it" : "them") + " as it plays; not part of its state, and left alone): " + names.joinIntoString (", "));
     }
 
     if (extIn)
@@ -1431,10 +1452,11 @@ void TestRunner::runNaN (NaNResult& result)
     for (int i = 0; i < params.size() && (int) tested.size() < settings.maxParameters; ++i)
     {
         const auto name = params[i]->getName (64);
-        // JUCE-emulated CC parameters (thousands of them), and Bypass, which
-        // would silence the very output being checked
+        // JUCE-emulated CC parameters (thousands of them), Bypass, which
+        // would silence the very output being checked, and read-only meters
+        // and readouts, which no host can set
         if (name.startsWith ("MIDI CC ") || name.isEmpty() || params[i] == plugin.getBypassParameter()
-            || name.equalsIgnoreCase ("Bypass"))
+            || name.equalsIgnoreCase ("Bypass") || isReadOnly (i))
             continue;
         tested.push_back (i);
         result.parameterNames.add (name);

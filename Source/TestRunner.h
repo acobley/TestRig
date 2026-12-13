@@ -61,6 +61,11 @@ private:
     // value, because a chunk doesn't always hold everything (see restoreState)
     juce::MemoryBlock originalState;
     std::vector<float> originalValues;
+
+    // Per parameter: declared read-only by the plug-in (ParamFlags::readOnly),
+    // a meter or live readout it writes itself. Never set, never compared.
+    std::vector<bool> readOnly;
+    bool isReadOnly (int i) const { return i >= 0 && i < (int) readOnly.size() && readOnly[(size_t) i]; }
     bool isEffect = false;
     int numChannels = 2, numOutputs = 2, numInputs = 0;
 

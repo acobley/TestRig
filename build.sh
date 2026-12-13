@@ -108,10 +108,16 @@ if [ "$TEST" = 1 ]; then
 	echo "   test with the settings given, and leave them as they were =="
 	out=$("$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" --set "Not saved=1")
 	echo "$out" | grep -E "^OVERALL: PASS"
-	echo "$out" | grep -F "didn't bring back: Not saved (High -> Low)"
+	echo "$out" | grep -F "didn't bring back: Not saved (High -> Low). TestRig set it back"
 	echo "$out" | grep -E "^After the run: Denormal trap = Off"
 	echo "$out" | grep -E "^After the run: Not saved = High"
 	echo "$out" | grep -E "^    Not saved = High  \(default Low\)"
+
+	echo
+	echo "== FaultySynth's \"Meter\" is read-only and moves on every block: TestRig must leave it out of"
+	echo "   the round-trip check (as a DAW, which never saves it), and not count it as a setting =="
+	echo "$out" | grep -E "^    1 read-only \(live\).*: Meter$"
+	if echo "$out" | grep -F "didn't bring back" | grep -F "Meter"; then echo "the read-only Meter was reported as not restored"; exit 1; fi
 
 	echo
 	echo "== FaultyFX: every test should FAIL =="

@@ -105,8 +105,10 @@ namespace
             if (ps.totalParameters > (int) ps.params.size()) sub << "  -  " << (ps.totalParameters - (int) ps.params.size()) << " MIDI controller stand-ins not listed";
             sub << ". Every test started from these.";
             bool anyNotAutomatable = false;
-            for (auto& p : ps.params) anyNotAutomatable |= ! p.automatable;
+            bool anyReadOnly = false;
+            for (auto& p : ps.params) { anyNotAutomatable |= ! p.automatable && ! p.readOnly; anyReadOnly |= p.readOnly; }
             if (anyNotAutomatable) sub << "  * not automatable";
+            if (anyReadOnly) sub << "  (live) read-only, set by the plug-in as it plays";
             bool anySetForTest = false;
             for (auto& p : ps.params) anySetForTest |= p.setForTest;
             if (anySetForTest) sub << "  + set by TestRig for the external input, for the run only";
@@ -142,7 +144,7 @@ namespace
                         const auto f = p.changed ? PFont::helveticaBold : PFont::helvetica;
                         if (p.changed)   // weight and a bar, not colour alone
                             pdf.fillRect ({ x, y - 7.5f, 2.5f, 9.0f }, Colour (0xff338ced));
-                        pdf.text (x + 6.0f, y, f, size, fit (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? " (bypass)" : "") + (p.automatable ? "" : " *") + (p.setForTest ? " +" : ""), f, size, nameW - 6.0f), ink);
+                        pdf.text (x + 6.0f, y, f, size, fit (p.name + (p.isBypass && ! p.name.containsIgnoreCase ("bypass") ? " (bypass)" : "") + (p.readOnly ? " (live)" : p.automatable ? "" : " *") + (p.setForTest ? " +" : ""), f, size, nameW - 6.0f), ink);
                         pdf.text (x + 6.0f + nameW, y, f, size, fit (p.valueText, f, size, valueW - 6.0f), ink);
                         pdf.text (x + 6.0f + nameW + valueW, y, PFont::helvetica, size, fit (p.defaultText, PFont::helvetica, size, defW), dim);
                     }

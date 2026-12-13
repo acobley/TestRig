@@ -10,6 +10,14 @@
 //   Not saved       a setting the state chunk leaves out (it does nothing to
 //                   the sound): TestRig must notice, and set it back itself
 //
+// Not a fault, a control for that check:
+//
+//   Meter           a read-only output meter (kIsReadOnly in the VST3) that
+//                   the processor writes on every block, to a new value each
+//                   time, and that isn't in the state chunk - as a real
+//                   synth's "live" cutoff readout. TestRig must leave it out
+//                   of the round-trip check, and never set it
+//
 // Not installed anywhere: build/.../FaultySynth.vst3 is used in place.
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -51,6 +59,9 @@ public:
         addParameter (cutoff     = new AudioParameterFloat  ({ "cut", 1 }, "Cutoff", 0.0f, 1.0f, 1.0f));
         addParameter (level      = new AudioParameterFloat  ({ "lvl", 1 }, "Level", 0.0f, 1.0f, 0.5f));
         addParameter (notSaved   = new AudioParameterChoice ({ "nsv", 1 }, "Not saved", { "Low", "High" }, 0));
+        addParameter (meter      = new AudioParameterFloat  ({ "mtr", 1 }, "Meter", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                             AudioParameterFloatAttributes().withCategory (AudioProcessorParameter::outputMeter)
+                                                                                            .withAutomatable (false)));
     }
 
     const String getName() const override              { return "FaultySynth"; }
@@ -77,10 +88,10 @@ public:
 
     void getStateInformation (MemoryBlock& dest) override
     {
-        // the fault: everything but "Not saved"
+        // the fault: everything but "Not saved" (and the meter, rightly: it's a reading)
         MemoryOutputStream out (dest, false);
         for (auto* p : getParameters())
-            if (p != notSaved)
+            if (p != notSaved && p != meter)
                 out.writeFloat (p->getValue());
     }
 
@@ -88,7 +99,7 @@ public:
     {
         MemoryInputStream in (data, (size_t) size, false);
         for (auto* p : getParameters())
-            if (p != notSaved && ! in.isExhausted())
+            if (p != notSaved && p != meter && ! in.isExhausted())
                 p->setValueNotifyingHost (in.readFloat());
     }
 
@@ -109,6 +120,10 @@ public:
         }
 
         render (buffer, pos, n - pos);
+
+        // the meter: a new reading on every block, whatever is playing
+        meterPhase = std::fmod (meterPhase + 0.137, 1.0);
+        meter->setValueNotifyingHost ((float) meterPhase);
     }
 
 private:
@@ -116,6 +131,8 @@ private:
     AudioParameterBool* trap;
     AudioParameterFloat *resonance, *cutoff, *level;
     AudioParameterChoice* notSaved;
+    AudioParameterFloat* meter;
+    double meterPhase = 0;
     double sampleRate = 44100;
     Voice voices[16];
 
