@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.22)
 # draws the results. Same layout as SimpleDaw: JUCE 8.0.10, fetched once.
 #-----------------------------------------------------------------------------
 set(APP_NAME        "TestRig")
-set(APP_VERSION     "0.1.3")
+set(APP_VERSION     "0.1.4")
 set(COMPANY_NAME    "AE Cobley")
 set(BUNDLE_ID       "com.aecobley.testrig")
 
