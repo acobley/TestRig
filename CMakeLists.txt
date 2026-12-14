@@ -195,12 +195,34 @@ target_link_libraries(TestRig PRIVATE
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
 
+# Sign the whole app, ad hoc. The linker signs only the executable, which
+# leaves the bundle unsealed, and to macOS's checks that's an app that isn't
+# signed at all. Some plug-ins check their host's signature as part of their
+# licensing: KORG's M1 and MS-20 came up in demo mode in a local build of
+# TestRig, and registered once it was signed like this (SimpleDaw does the
+# same). The installer re-signs with the Developer ID.
+if(APPLE)
+    add_custom_command(TARGET TestRig POST_BUILD
+        # Finder info or other extended attributes in the bundle stop codesign
+        COMMAND xattr -cr "$<TARGET_BUNDLE_DIR:TestRig>"
+        COMMAND codesign --force --sign - --identifier "${BUNDLE_ID}" "$<TARGET_BUNDLE_DIR:TestRig>"
+        COMMENT "Signing TestRig.app (ad hoc)"
+        VERBATIM)
+endif()
+
 #-----------------------------------------------------------------------------
 # TestRigCli: the same tests, from a terminal or a script
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigCli PRODUCT_NAME "TestRigCli")
 target_sources(TestRigCli PRIVATE ${ENGINE_SOURCES} tools/TestRigCli.cpp)
 add_dependencies(TestRigCli TestRigGitVersion)
+if(APPLE)
+    # as the app above, for the same plug-ins
+    add_custom_command(TARGET TestRigCli POST_BUILD
+        COMMAND codesign --force --sign - --identifier "com.aecobley.testrigcli" "$<TARGET_FILE:TestRigCli>"
+        COMMENT "Signing TestRigCli (ad hoc)"
+        VERBATIM)
+endif()
 target_include_directories(TestRigCli PRIVATE "${TESTRIG_GENERATED_DIR}")
 target_include_directories(TestRigCli SYSTEM PRIVATE "${VST3_SDK_INCLUDE}")
 target_compile_definitions(TestRigCli PRIVATE ${HOST_DEFINITIONS}
