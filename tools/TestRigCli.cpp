@@ -47,6 +47,7 @@
 // Exit code: 0 pass or warn, 1 fail, 2 couldn't run.
 
 #include "../Source/TestRunner.h"
+#include "../Source/CrashNote.h"
 #include "../Source/ReportText.h"
 #include "../Source/PluginScan.h"
 #include "../Source/BuildInfo.h"
@@ -120,6 +121,7 @@ namespace
 int main (int argc, char* argv[])
 {
     ScopedJuceInitialiser_GUI juce;
+    CrashNote::install ("");   // a plug-in crash: which, and where, on stderr
 
     StringArray args;
     for (int i = 1; i < argc; ++i) args.add (argv[i]);

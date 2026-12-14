@@ -307,11 +307,16 @@ that they pass with the faults switched off. It also checks that the CLI's
 ## Limits
 
 - Plug-ins load in-process, so a plug-in that crashes takes TestRig with it.
-  A plug-in that crashes the *scan* is skipped the next time.
+  A plug-in that crashes the *scan* is skipped the next time. One that
+  crashes while loading or testing is named on the next launch, with the
+  test it was in (TestRigCli prints the same on stderr); the system's own
+  crash report is still written.
 - Tests run offline, as fast as the plug-in can go. The block times are
   relative (FTZ on vs off, before vs after), not real-time headroom.
 - Only the main output bus is checked, at most its first two channels for
-  the spectra. An effect's side-chain inputs are switched off.
+  the spectra. Extra output buses are left on (some plug-ins write to every
+  output whether it's on or not), and not read. An effect's side-chain
+  inputs are switched off.
 - An effect with a long tail (reverb, delay) gets up to 3 s to go quiet
   between aliasing tones, then a reset(); anything still ringing counts as
   non-harmonic. Set it dry or short for the aliasing test.

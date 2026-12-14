@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "CrashNote.h"
 #include "ReportText.h"
 #include "ReportPdf.h"
 
@@ -101,6 +102,27 @@ MainComponent::MainComponent()
 
     if (auto xml = properties.getUserSettings()->getXmlValue ("knownPlugins"))
         known.recreateFromXml (*xml);
+
+    // a plug-in that took TestRig down last time: say which, and where
+    const auto crashNote = properties.getUserSettings()->getFile().getSiblingFile ("LastPluginCrash.txt");
+    crashNote.getParentDirectory().createDirectory();
+    if (crashNote.existsAsFile())
+    {
+        const auto lines = StringArray::fromLines (crashNote.loadFileAsString().trim());
+        crashNote.deleteFile();
+        const auto name = lines[0].isNotEmpty() ? lines[0] : String ("A plug-in");
+        const auto stage = lines[1].isNotEmpty() ? lines[1] : String ("loading or testing it");
+        const auto text = name + " crashed while TestRig was at \"" + stage + "\", and took TestRig down with it. "
+                          "A plug-in runs inside TestRig, so when it crashes TestRig can't carry on. "
+                          "That's a fault to report to the plug-in's maker (or to TestRig, if every host copes with it).";
+        MessageManager::callAsync ([sp = SafePointer<MainComponent> (this), text]
+        {
+            if (sp == nullptr) return;
+            sp->appendLog ("Last time: " + text);
+            AlertWindow::showAsync (MessageBoxOptions::makeOptionsOk (MessageBoxIconType::WarningIcon, "A plug-in crashed TestRig", text), nullptr);
+        });
+    }
+    CrashNote::install (crashNote.getFullPathName().toRawUTF8());
 
     const auto pedal = properties.getUserSettings()->getFile().getSiblingFile ("RecentlyCrashedPluginsList");
     picker = std::make_unique<PluginPicker> (formats, known, pedal, *properties.getUserSettings());
@@ -281,6 +303,8 @@ void MainComponent::choose (const PluginDescription& d, bool asEffect)
     const int generation = ++loadGeneration;
     statusLabel.setText ("Loading " + d.name + "...", dontSendNotification);
     updateButtons();
+    CrashNote::setPlugin (d.name.toRawUTF8());
+    CrashNote::setStage ("Loading the plug-in");
 
     // Asynchronously, as a DAW does: some plug-ins (AUv3, some AUs) can only
     // be created that way. A callback for a plug-in picked before this one is
@@ -296,6 +320,7 @@ void MainComponent::choose (const PluginDescription& d, bool asEffect)
 void MainComponent::loaded (std::unique_ptr<AudioPluginInstance> created, const String& error)
 {
     instance = std::move (created);
+    CrashNote::clear();
 
     // what it says about its inputs, for the Effects tab (a VST3 whose
     // side-chain is off by default only shows it once loaded)

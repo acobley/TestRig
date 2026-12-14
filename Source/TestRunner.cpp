@@ -1,4 +1,5 @@
 #include "TestRunner.h"
+#include "CrashNote.h"
 #include "HarmonicAnalysis.h"
 #include "FreqResponse.h"
 #include "DistortionAnalysis.h"
@@ -94,14 +95,17 @@ bool TestRunner::setUpBuses (String& error, TestReport& report)
 
     // An instrument gets no audio in: main output stereo, every input bus off.
     // An effect: main input and output stereo, side-chains off. If the
-    // plug-in won't have that, try just the extra buses off; if not even
+    // plug-in won't have that, try just the side-chains off; if not even
     // that, leave it as it comes.
+    //
+    // Extra output buses stay as the plug-in has them. A disabled bus reaches
+    // a VST3 plug-in as null channel pointers, and some write every output
+    // regardless: Korg's VST2-to-3 bridge (M1, 8 stereo outs) did, and
+    // crashed. Only the main output is tested; the rest are left unread.
     auto layout = plugin.getBusesLayout();
     for (int i = 0; i < layout.inputBuses.size(); ++i)
         if (! isEffect || i > 0)
             layout.inputBuses.getReference (i) = AudioChannelSet::disabled();
-    for (int i = 1; i < layout.outputBuses.size(); ++i)
-        layout.outputBuses.getReference (i) = AudioChannelSet::disabled();
 
     auto stereo = layout;
     if (! stereo.outputBuses.isEmpty())
@@ -161,11 +165,10 @@ bool TestRunner::setUpExtInput (String& error, ExtInputResult& r)
     r.bus = bus;
     r.busName = buses[(size_t) bus].name;
 
+    // extra outputs left as they are: see setUpBuses
     auto base = plugin.getBusesLayout();
     if (! base.outputBuses.isEmpty())
         base.outputBuses.getReference (0) = AudioChannelSet::stereo();
-    for (int i = 1; i < base.outputBuses.size(); ++i)
-        base.outputBuses.getReference (i) = AudioChannelSet::disabled();
 
     bool ok = false;
     for (auto set : { AudioChannelSet::stereo(), AudioChannelSet::mono() })
@@ -422,6 +425,7 @@ void TestRunner::flushParameters()
 
 void TestRunner::captureState (TestReport& report)
 {
+    CrashNote::setStage ("Reading the plug-in's settings (its first block of audio)");
     flushParameters();
 
     auto& params = plugin.getParameters();
@@ -664,7 +668,9 @@ TestRunner::Script TestRunner::play (std::vector<int> notes, int64 on, int64 off
 
 void TestRunner::setProgress (double withinPhase, const String& status)
 {
-    progress (progressBase + progressSpan * jlimit (0.0, 1.0, withinPhase), phase + ": " + status);
+    const String text = phase + ": " + status;
+    CrashNote::setStage (text.toRawUTF8());
+    progress (progressBase + progressSpan * jlimit (0.0, 1.0, withinPhase), text);
 }
 
 void TestRunner::noteSighting (const String& where, const SampleCheck::Tally& t)
@@ -686,6 +692,10 @@ void TestRunner::run (TestReport& report)
     report.settings = settings;
     report.started = Time::getCurrentTime();
     const auto startTicks = Time::getHighResolutionTicks();
+
+    // if the plug-in takes TestRig down, the next launch says which and where
+    CrashNote::setPlugin (plugin.getName().toRawUTF8());
+    CrashNote::setStage ("Setting up the buses");
 
     // Off, as a host that leaves it alone would have it (see the header)
     FtzState ftzOff (false);
@@ -814,12 +824,14 @@ void TestRunner::run (TestReport& report)
     }
 
     // the user's settings back, all the way to the processor
+    CrashNote::setStage ("Putting the user's settings back");
     restoreState();
     flushParameters();
     putBackUserState();
     plugin.releaseResources();
 
     report.secondsTaken = Time::highResolutionTicksToSeconds (Time::getHighResolutionTicks() - startTicks);
+    CrashNote::clear();
     progress (1.0, report.cancelled ? "Stopped" : "Done");
 }
 

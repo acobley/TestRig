@@ -98,6 +98,7 @@ endif()
 # The engine: hosting, the tests and the analysis. No GUI.
 set(ENGINE_SOURCES
     Source/TestRunner.cpp
+    Source/CrashNote.cpp
     Source/ExtInput.cpp
     Source/ParamFlags.cpp
     Source/HarmonicAnalysis.cpp
