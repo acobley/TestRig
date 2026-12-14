@@ -4,6 +4,7 @@
 #include "../Source/FreqResponse.h"
 #include "../Source/DistortionAnalysis.h"
 #include "../Source/ExtInput.h"
+#include "../Source/ParamNoise.h"
 #include <iostream>
 #include <limits>
 
@@ -409,6 +410,76 @@ int main()
         {
             const double h = f / 440.0;
             check (std::abs (h - std::round (h)) > 0.05, "probe tone " + juce::String (f) + " Hz is clear of A4's harmonics");
+        }
+    }
+
+    std::cout << "\nParameter noise\n";
+    {
+        const double sr = 44100;
+        const int block = 512;
+        const auto plan = ParamNoise::plan (sr, block, 0.5f, 0, 7);
+
+        bool ordered = true, edges = true, inside = true;
+        for (size_t i = 1; i < plan.size(); ++i)
+        {
+            ordered = ordered && plan[i].start == plan[i - 1].end && plan[i].end > plan[i].start;
+            if (plan[i].kind == ParamNoise::Move::jump)
+            {
+                if (plan[i].midBlock) inside = inside && plan[i].start % block != 0;
+                else                  edges = edges && plan[i].start % block == 0;
+            }
+        }
+        check (ordered, "plan: the steps follow on, none empty");
+        check (edges && inside, "plan: jumps land on host block boundaries or inside a block, as labelled");
+        check (std::abs (plan.back().to - 0.5f) < 1e-6f, "plan: it ends back at the parameter's setting");
+        const auto stepped = ParamNoise::plan (sr, block, 0.0f, 4, 7);
+        bool onSteps = true;
+        for (auto& m : stepped)
+            if (m.kind == ParamNoise::Move::jump)
+                onSteps = onSteps && std::abs (m.to * 3.0f - std::round (m.to * 3.0f)) < 1e-5f;
+        check (onSteps, "plan: a 4-way switch only jumps to its 4 values");
+
+        // the "plug-in": three octaves of a waveform, its gain moved as the
+        // plan says (each block taking the value at its start), unsmoothed or
+        // smoothed over about 5 ms
+        const auto total = ParamNoise::length (plan) + 8 * block;
+        const auto render = [&] (bool saw, bool move, bool smooth)
+        {
+            ParamNoise::Signal x (2, std::vector<float> ((size_t) total));
+            double g = move ? 0.0 : 0.5, target = g;
+            size_t step = 0;
+            const double coeff = 1.0 - std::exp (-1.0 / (0.005 * sr));
+            for (std::int64_t n = 0; n < total; ++n)
+            {
+                while (step + 1 < plan.size() && n >= plan[step].end) ++step;
+                // a host block starts here, or a step does: the value changes
+                if (move && n < plan[step].end && (n % block == 0 || n == plan[step].start
+                                                   || (plan[step].kind == ParamNoise::Move::fastSweep && n % 32 == 0)))
+                    target = plan[step].valueAt (n);
+                g = smooth ? g + (target - g) * coeff : target;
+                double v = 0;
+                for (double f : { 65.41, 261.63, 1046.5 })
+                {
+                    const double ph = std::fmod (f * (double) n / sr, 1.0);
+                    v += saw ? 2.0 * ph - 1.0 : std::sin (juce::MathConstants<double>::twoPi * ph);
+                }
+                x[0][(size_t) n] = x[1][(size_t) n] = (float) (0.2 * g * v);
+            }
+            return x;
+        };
+
+        for (bool saw : { false, true })
+        {
+            const auto held = render (saw, false, false);
+            const auto hard = ParamNoise::judge (ParamNoise::scores (render (saw, true, false), held), plan, sr);
+            const auto soft = ParamNoise::judge (ParamNoise::scores (render (saw, true, true), held), plan, sr);
+            const auto still = ParamNoise::judge (ParamNoise::scores (held, held), plan, sr);
+            const juce::String what = saw ? "naive saws" : "sines";
+            std::cout << "    " << what << ": unsmoothed gain +" << hard.excessDb << " dB, smoothed " << soft.excessDb
+                      << " dB, not moved " << still.excessDb << " dB\n";
+            check (hard.excessDb >= 12.0f, what + ": an unsmoothed gain clicks (FAIL, +12 dB or more)");
+            check (soft.excessDb < 6.0f, what + ": the same gain smoothed over 5 ms doesn't (under +6 dB)");
+            check (still.excessDb < 1.0f, what + ": nothing moving, nothing stands out");
         }
     }
 

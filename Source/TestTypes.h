@@ -59,6 +59,17 @@ struct TestSettings
 
     bool runAliasing = true, runDenormals = true, runNaN = true, runResponse = true, runDistortion = true;
 
+    // Parameter noise: opt-in, never part of the standard run (the app's
+    // "Parameter noise" button and TestRigCli --param-sweep turn it on, and
+    // the other tests off). Three notes held while each parameter in turn is
+    // swept and jumped; clicks and zipper noise are flagged against the same
+    // notes held with nothing moving. See ParamNoise.h.
+    bool runParamNoise = false;
+    juce::String paramNoiseFilter;     // comma-separated parts of names ("cut, res"); empty: every parameter
+    std::vector<int> paramNoiseNotes { 36, 60, 84 };   // C2, C4, C6: low, mid and high
+    float paramNoiseWarnDb = 6.0f;     // a click this far above the held sound's loudest moment: WARN
+    float paramNoiseFailDb = 12.0f;    // and this far: FAIL
+
     // An instrument with an audio input (an "Ext In" or side-chain bus),
     // tested as an effect: the effect tests' audio goes into that bus, and a
     // note is held through every render so its envelope / VCA is open
@@ -235,6 +246,62 @@ struct DistortionResult
 };
 
 //==============================================================================
+/** Parameter noise: one parameter moved while the notes are held. */
+struct ParamNoiseStep
+{
+    juce::String label;               // "jump 0.37 -> 0.81, inside a block"
+    double start = 0, end = 0;        // seconds into the render
+    bool moves = false;               // false: a hold (the settled sound)
+    float excessDb = -200.0f;         // its loudest click score re the yardstick (moves only)
+};
+
+struct ParamNoiseCase
+{
+    int index = 0;                    // in the plug-in's parameter list
+    juce::String name;
+    bool stepped = false;             // a switch or a few-way choice: a jump is a real change of sound, so WARN at worst
+    int numSteps = 0;
+    Verdict verdict = Verdict::notRun;
+    juce::String detail;
+
+    float baselineDb = -200.0f;       // the loudest click score in its settled holds (the yardstick)
+    float worstDb = -200.0f;          // the loudest while it moved
+    float excessDb = -200.0f;         // worstDb - baselineDb: how far a change stands out
+    double worstSeconds = 0;          // where, in the render
+    juce::String worstStep;           // during which step
+    bool nonFinite = false;           // NaN or Inf in the output while it moved
+    juce::int64 badSamples = 0;
+    float peakDbfs = -200.0f;
+
+    std::vector<ParamNoiseStep> steps;
+
+    // the click score over the whole render, dB, one value (the loudest) per traceHop samples
+    std::vector<float> traceDb;
+    static constexpr int traceHop = 256;
+
+    // the output around the worst moment, to look at and listen to
+    std::vector<std::vector<float>> clip;   // [channel][sample]
+    double clipStart = 0;                   // seconds into the render
+};
+
+struct ParamNoiseResult
+{
+    Verdict verdict = Verdict::notRun;
+    juce::String summary;
+    juce::StringArray findings;
+
+    double sampleRate = 0;
+    int blockSize = 0;
+    std::vector<int> notes;
+    double secondsPerParameter = 0;
+    juce::String filter;
+    int skipped = 0;                  // read-only, MIDI controller stand-ins, filtered out, or over the limit
+    float warnDb = 6, failDb = 12;
+    float heldPeakDbfs = -200.0f;
+    std::vector<ParamNoiseCase> cases;   // worst first
+};
+
+//==============================================================================
 /** An instrument tested through its audio input: which input, how it was
     driven, and whether the input reached the output at all. */
 struct ExtInputResult
@@ -332,6 +399,7 @@ struct TestReport
     ResponseResult response;
     DistortionResult distortion;
     ExtInputResult extInput;    // an instrument tested as an effect through its audio input
+    ParamNoiseResult paramNoise;   // opt-in: only when settings.runParamNoise
 
     // Parameters the plug-in's own saved state (its chunk) didn't bring back
     // when TestRig restored it, as "Quality (High -> Low)". TestRig sets these
@@ -353,7 +421,7 @@ struct TestReport
     Verdict overall() const
     {
         // Distortion is information (INFO) unless it couldn't measure (WARN)
-        return worst (worst (worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict), distortion.verdict),
-                      extInput.used ? extInput.verdict : Verdict::notRun);
+        return worst (worst (worst (worst (worst (worst (aliasing.verdict, denormals.verdict), nan.verdict), response.verdict), distortion.verdict),
+                             extInput.used ? extInput.verdict : Verdict::notRun), paramNoise.verdict);
     }
 };

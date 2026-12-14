@@ -111,6 +111,53 @@ macOS and Windows. On Windows, see [Windows](#windows).
      summary, or the full report.
    - The **Log** tab is ordinary text: drag to select, Cmd/Ctrl+A for all.
 
+### Parameter noise (clicks and zipper noise when a parameter moves)
+
+Not part of **Run Tests**: press **Parameter Noise** (under the settings) to
+run it on its own. Type part of a name in the box beside it (`cut, res`) to
+move only the parameters whose names contain one of the comma-separated
+parts, for instance to rerun the ones that failed; leave it empty for all of
+them (up to the NaN/Inf test's 256, read-only meters and the MIDI CC
+stand-ins left out).
+
+Clicks come from how a plug-in smooths (or doesn't) a change, which hardly
+depends on the note, so it doesn't play every note: it holds **C2, C4 and C6**
+(an effect gets sine tones at their pitches) at the first ticked sample rate
+and the block size set, and moves one parameter at a time, about 5 s each:
+
+1. settle at 0, then a **slow sweep** 0 -> 1 over 2 s, one value per host
+   block (zipper noise)
+2. **fast sweeps** 1 -> 0 -> 1 over 20 ms, a new value every 32 samples
+3. **jumps** 1 -> 0 -> 1 and to six random values (a switch's own steps),
+   half on host block boundaries and half inside a block (TestRig splits the
+   block there, as a host with sample-accurate automation does), then back
+   to its setting
+
+It renders offline, so a whole synth takes seconds (Minisonic's 64
+parameters: 2.5 s). The same notes are rendered once with nothing moving,
+from the same reset. Each moment's sharpest step (second difference) is
+compared with what that render does at the same sample, scaled to the level,
+so a waveform's own sharp edges (a saw's reset) cancel and only what the move
+added stands out. The loudest moment during each change is then judged against
+the loudest the parameter's own settled holds reach (the yardstick), which
+keeps a plug-in that doesn't repeat exactly (random phases, noise, a
+free-running LFO) or a tuning control from tripping it: **WARN from +6 dB,
+FAIL from +12 dB**. A switch or few-way choice (2 to 64 steps) is WARN at
+worst, since a jump there is a real change of sound: listen before blaming
+it. NaN or Inf while a parameter moves is a FAIL.
+
+The **Param noise** tab lists the parameters worst first. For the one
+picked it graphs the click score through the render (each change shaded, red
+or amber where it crossed a line; hover for the step and its figure) and the
+half second of output round its worst moment. **Listen** plays that in your
+default audio player; **Save clip...** saves it. Export writes
+`param-noise.csv` and a WAV of each WARN and FAIL parameter in
+`param-noise-clips/`.
+
+The sound you test with matters: a bright raw saw's edges set a high
+yardstick, so only clicks bigger than them show; a darker patch (the filter
+partly closed, one oscillator) is the most sensitive test.
+
 ### Instruments with an audio input (Ext In, side-chain)
 
 Some instruments take audio in as well as notes: an **Ext In** or side-chain
@@ -215,13 +262,14 @@ The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
 instrument or effect, name, maker, file), the folders searched and anything
 that failed; `--list --path <folder>` (repeatable) scans only those folders,
 VST3s only.
+`--param-sweep` runs the parameter noise test (above) on its own; `--param-sweep "cut,res"` moves only parameters whose names contain one of those parts, and with `--csv` it also writes `param-noise.csv` and the WAV clips (`param-noise-clips/`).
 `--only aliasing,denormals,nan,response,distortion` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--thd-hz 1000` and `--thd-level -6` set the distortion test's tone (default: `--level`). `--program "Telephone Line"` picks one of the plug-in's factory programs by name or number before testing (`--program list` prints them). `--set "Name=0.5"` sets a
 parameter (0-1) first, and the report ends with its value after the run; a value that isn't a number is the parameter's text (`--set "Patch Filter In 1=EXT IN"`).
 `--as-effect` (or `--sidechain`) tests an instrument with an audio input as an effect, through that input (see above); `--input-bus 1` picks the input, `--gate-note 69` the note held, `--no-gate` holds none, `--no-profile` skips Minisonic's EXT IN patch. `--list` tags instruments with an input `[ext in: "<bus>"]`, loading VST3 instruments to find out (`--no-probe` skips that). `--settle 1` is how long the message loop runs after the
 plug-in loads, before testing (see above). Both the CLI and the app take a
 `.vst3` or a `.component` path, or an Audio Unit identifier as the app's list
 stores it, such as `"AudioUnit:Synths/aumu,NTWS,KORG"`. The app takes
-`TestRig <plugin> [--set "Name=0.5"] [--as-effect] [--export <folder>] [--pdf <file.pdf>] --quit`
+`TestRig <plugin> [--set "Name=0.5"] [--as-effect] [--param-sweep ["part,part"]] [--export <folder>] [--pdf <file.pdf>] --quit`
 to run, save the report (a folder, a PDF or both) and quit.
 
 ## FaultySynth, FaultyFX and SidechainSynth
@@ -240,6 +288,9 @@ the tests catch what they claim:
   20 Hz x 1000^Tone (0.5 = 632 Hz: -3 dB and -45 degrees there)
 - saved state: FaultySynth's **Not saved** is left out of its state chunk;
   TestRig should note it and still test with, and leave, the value you set
+- parameter noise: FaultySynth's **Level** is applied with no smoothing, so
+  every jump clicks (FAIL), while **Cutoff** moves a one-pole's coefficient,
+  which leaves no step in the output (PASS), and **Resonance** at 1 gives NaN
 
 `tests/SidechainSynth` is an instrument with a side-chain input (off by
 default, as Minisonic's is) through a one-pole low-pass (**Cutoff**, 0.5 =

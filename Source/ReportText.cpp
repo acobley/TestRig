@@ -1,6 +1,8 @@
 #include "ReportText.h"
 #include "FreqResponse.h"
 #include "DistortionAnalysis.h"
+#include "ParamNoise.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 
 using namespace juce;
 
@@ -85,6 +87,13 @@ String make (const TestReport& r)
 
     if (r.extInput.used)
         s << extInputText (r) << "\n";
+
+    if (r.settings.runParamNoise)
+    {
+        // a run of its own, not the standard tests
+        s << paramNoiseText (r);
+        return s;
+    }
 
     s << "Aliasing  [" << verdictName (r.aliasing.verdict) << "]  " << r.aliasing.summary << "\n";
     for (auto& rate : r.aliasing.rates)
@@ -302,6 +311,70 @@ String distortionText (const TestReport& r)
     return s;
 }
 
+String paramNoiseText (const TestReport& r)
+{
+    const auto& pn = r.paramNoise;
+    if (pn.verdict == Verdict::notRun) return "Param noise  [" + verdictName (pn.verdict) + "]  The parameter noise test wasn't run.\n";
+
+    StringArray notes;
+    for (int n : pn.notes) notes.add (MidiMessage::getMidiNoteName (n, true, true, 4));
+    String s = heading ("Param noise", pn.verdict, pn.summary);
+    s << "    " << (r.isEffect ? "Tones at " : "Holding ") << notes.joinIntoString (", ") << " at " << pn.sampleRate << " Hz, blocks of " << pn.blockSize
+      << "; " << String (pn.secondsPerParameter, 1) << " s per parameter: settle, slow sweep 0 -> 1, fast sweeps 1 -> 0 -> 1, "
+      << "jumps 1 -> 0 -> 1 and to " << ParamNoise::randomJumps << " random values, back to its setting.\n"
+      << "    A click is scored against the loudest the held sound (nothing moving) ever reaches: WARN from +" << String (pn.warnDb, 0)
+      << " dB, FAIL from +" << String (pn.failDb, 0) << " dB (switches: WARN at worst).\n";
+    if (pn.filter.isNotEmpty()) s << "    Only parameters whose names contain: " << pn.filter << "\n";
+    if (pn.skipped > 0) s << "    " << pn.skipped << " parameter" << (pn.skipped == 1 ? "" : "s") << " left out (read-only, MIDI controller stand-ins"
+                          << (pn.filter.isNotEmpty() ? ", not matching" : "") << " or over the limit)\n";
+    s << "\n";
+    for (auto& c : pn.cases)
+        s << "    " << verdictName (c.verdict).paddedRight (' ', 5) << " " << c.name << ": " << c.detail << "\n";
+    return s;
+}
+
+String paramNoiseCsv (const TestReport& r)
+{
+    const auto q = [] (const String& t) { return "\"" + t.replace ("\"", "\"\"") + "\""; };
+    String s ("index,name,verdict,excess_db,worst_score_db,baseline_db,worst_seconds,worst_step,stepped,steps,nan_inf_samples,peak_dbfs\n");
+    for (auto& c : r.paramNoise.cases)
+        s << c.index << "," << q (c.name) << "," << verdictName (c.verdict) << "," << String (c.excessDb, 2) << "," << String (c.worstDb, 2) << ","
+          << String (c.baselineDb, 2) << "," << String (c.worstSeconds, 4) << "," << q (c.worstStep) << "," << (c.stepped ? 1 : 0) << ","
+          << (c.stepped ? c.numSteps : 0) << "," << c.badSamples << "," << String (c.peakDbfs, 1) << "\n";
+    return s;
+}
+
+bool writeClip (const ParamNoiseCase& c, double sampleRate, const File& file)
+{
+    if (c.clip.empty() || c.clip[0].empty()) return false;
+    file.deleteFile();
+    std::unique_ptr<OutputStream> out (file.createOutputStream());
+    if (out == nullptr) return false;
+
+    WavAudioFormat wav;
+    auto w = wav.createWriterFor (out, AudioFormatWriterOptions{}.withSampleRate (sampleRate)
+                                                                  .withNumChannels ((int) c.clip.size())
+                                                                  .withBitsPerSample (24));
+    if (w == nullptr) return false;
+
+    std::vector<const float*> chans;
+    for (auto& ch : c.clip) chans.push_back (ch.data());
+    return w->writeFromFloatArrays (chans.data(), (int) chans.size(), (int) c.clip[0].size());
+}
+
+int writeParamNoiseClips (const TestReport& r, const File& folder, bool all)
+{
+    int n = 0;
+    for (auto& c : r.paramNoise.cases)
+    {
+        if (! all && c.verdict != Verdict::fail && c.verdict != Verdict::warn) continue;
+        if (n == 0) folder.createDirectory();
+        const auto name = File::createLegalFileName (verdictName (c.verdict) + " " + c.name) + ".wav";
+        if (writeClip (c, r.paramNoise.sampleRate, folder.getChildFile (name))) ++n;
+    }
+    return n;
+}
+
 String paramTable (const std::vector<const ParamSetting*>& params)
 {
     String s ("Parameter\tValue\tDefault\tChanged\n");
@@ -316,9 +389,12 @@ String full (const TestReport& r)
 {
     String s = make (r);
     if (r.error.isNotEmpty()) return s;
-    s << "\n---- Details ----\n\n" << aliasingText (r) << "\n" << denormalText (r) << "\n" << nanText (r) << "\n";
-    if (r.isEffect) s << responseText (r) << "\n";
-    s << distortionText (r);
+    if (! r.settings.runParamNoise)   // (make() has the whole parameter noise list already)
+    {
+        s << "\n---- Details ----\n\n" << aliasingText (r) << "\n" << denormalText (r) << "\n" << nanText (r) << "\n";
+        if (r.isEffect) s << responseText (r) << "\n";
+        s << distortionText (r);
+    }
     if (! r.pluginSettings.params.empty())
     {
         std::vector<const ParamSetting*> all;

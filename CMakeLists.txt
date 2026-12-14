@@ -103,6 +103,7 @@ set(ENGINE_SOURCES
     Source/HarmonicAnalysis.cpp
     Source/DistortionAnalysis.cpp
     Source/FreqResponse.cpp
+    Source/ParamNoise.cpp
     Source/ReportText.cpp
     Source/PluginScan.cpp
     Source/BuildInfo.cpp)
@@ -167,6 +168,7 @@ target_sources(TestRig PRIVATE
     Source/NaNView.cpp
     Source/ResponseView.cpp
     Source/DistortionView.cpp
+    Source/ParamNoiseView.cpp
     Source/SettingsView.cpp
     Source/PdfWriter.cpp
     Source/ReportPdf.cpp
@@ -218,7 +220,7 @@ endif()
 # Unit tests of the analysis, on synthetic signals
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigAnalysisTests PRODUCT_NAME "TestRigAnalysisTests")
-target_sources(TestRigAnalysisTests PRIVATE Source/ExtInput.cpp Source/HarmonicAnalysis.cpp Source/DistortionAnalysis.cpp Source/FreqResponse.cpp tests/AnalysisTests.cpp)
+target_sources(TestRigAnalysisTests PRIVATE Source/ExtInput.cpp Source/HarmonicAnalysis.cpp Source/DistortionAnalysis.cpp Source/FreqResponse.cpp Source/ParamNoise.cpp tests/AnalysisTests.cpp)
 target_compile_definitions(TestRigAnalysisTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(TestRigAnalysisTests PRIVATE
     juce::juce_audio_processors
@@ -318,6 +320,16 @@ if(TESTRIG_FIXTURE)
     testrig_cli_test(faultysynth-state-restored FaultySynth 0
         "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0@@--set@@Not saved=1"
         "^OVERALL: PASS@@didn't bring back: Not saved \\(High -> Low\\)\\. TestRig set it back@@^    1 read-only \\(live\\).*: Meter@@^After the run: Denormal trap = Off@@^After the run: Not saved = High@@^    Not saved = High  \\(default Low\\)")
+    # Parameter noise (--param-sweep, a run of its own): Level is applied
+    # unsmoothed (clicks), Cutoff is a one-pole's coefficient (no step in
+    # the output), Resonance at 1 blows up. A dark patch, as the README says
+    testrig_cli_test(faultysynth-param-noise FaultySynth 1
+        "--param-sweep@@Level,Cutoff,Resonance@@--set@@Oscillator=PolyBLEP saw@@--set@@Cutoff=0.1@@--set@@Denormal trap=0"
+        "^Param noise  \\[FAIL\\]  3 parameters moved: 2 clicks, 1 clean@@^    FAIL  Level: A click@@^    FAIL  Resonance: [0-9]+ NaN/Inf samples@@^    PASS  Cutoff: Nothing stands out@@^After the run: Cutoff = 0\\.10? ")
+    testrig_cli_test(faultysynth-param-noise-bright-saw FaultySynth 1
+        "--param-sweep@@Level@@--set@@Denormal trap=0" "^    FAIL  Level: A click")
+    testrig_cli_test(param-noise-filter-matches-nothing FaultySynth 0
+        "--param-sweep@@nosuchparameter" "^Param noise  \\[WARN\\]  No parameter's name contains nosuchparameter")
     testrig_cli_test(faultyfx-fails FaultyFX 1
         "--step@@6@@--tail@@8" "^OVERALL: FAIL")
     testrig_cli_test(faultyfx-honest-passes FaultyFX 0

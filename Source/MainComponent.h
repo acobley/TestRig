@@ -20,10 +20,11 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    /** TestRig <plugin.vst3 | .component | AU identifier> [--set "Name=0.5"]... [--as-effect] [--export <folder>] [--quit]: load that plug-in
+    /** TestRig <plugin.vst3 | .component | AU identifier> [--set "Name=0.5"]... [--as-effect] [--param-sweep ["part,part"]] [--export <folder>] [--quit]: load that plug-in
         (--as-effect: an instrument with an audio input, tested through it)
-        and run the tests straight away (with the saved settings); then
-        optionally save the report and quit. */
+        and run the tests straight away (with the saved settings), or with
+        --param-sweep the parameter noise test instead; then optionally save
+        the report and quit. */
     void runFromCommandLine (const juce::StringArray& args);
 
     /** Help > About TestRig: the About box over this window. */
@@ -88,6 +89,11 @@ private:
     juce::ToggleButton aliasToggle { "Aliasing" }, denormalToggle { "Denormals" }, nanToggle { "NaN / Inf" }, responseToggle { "Response (FX)" }, distortionToggle { "Distortion" };
 
     juce::TextButton editButton { "Edit patch..." }, runButton { "Run Tests" }, stopButton { "Stop" }, exportButton { "Export..." }, pdfButton { "Save PDF..." };
+
+    // Parameter noise: a run of its own, never part of Run Tests; its tab
+    static constexpr int paramNoiseTab = 6;
+    juce::TextButton paramNoiseButton { "Parameter Noise" };
+    juce::TextEditor paramFilter;
     double progress = 0;
     juce::ProgressBar progressBar { progress };
     juce::Label statusLabel, loadedLabel;
@@ -100,6 +106,7 @@ private:
     NaNView nanView;
     ResponseView responseView;
     DistortionView distortionView;
+    ParamNoiseView paramNoiseView;
     SettingsView settingsView;
     LogView logView;
 
@@ -123,7 +130,8 @@ private:
     int loadGeneration = 0;
     std::function<void()> whenReady;   // the command line's --set and run
     void openEditor();
-    void startRun();
+    /** Run Tests, or (paramNoise) the parameter noise test on its own. */
+    void startRun (bool paramNoise = false);
     void finishRun();
     void exportReport();
     void exportTo (juce::File folder);

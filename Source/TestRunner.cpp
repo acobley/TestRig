@@ -56,6 +56,13 @@ namespace
         }
     }
 
+    /** The "MIDI CC c|n" stand-ins JUCE-built VST3s add: not the plug-in's own parameters */
+    bool isMidiStandIn (const String& name)
+    {
+        return name.startsWith ("MIDI CC ") && name.containsChar ('|')
+            && name.substring (8).removeCharacters ("|").containsOnly ("0123456789");
+    }
+
     String describeProblem (const SampleCheck::Tally& t, double rate)
     {
         String s;
@@ -470,11 +477,6 @@ void TestRunner::recordSettings (PluginSettings& out)
         if (label.isNotEmpty() && t.containsAnyOf ("0123456789") && ! t.endsWithIgnoreCase (label)) t << " " << label;
         return t;
     };
-    const auto isMidiStandIn = [] (const String& name)
-    {
-        return name.startsWith ("MIDI CC ") && name.containsChar ('|')
-            && name.substring (8).removeCharacters ("|").containsOnly ("0123456789");
-    };
 
     auto& params = plugin.getParameters();
     auto* bypass = plugin.getBypassParameter();
@@ -745,7 +747,8 @@ void TestRunner::run (TestReport& report)
     const double weightN = settings.runNaN ? 0.3 : 0.0;
     const double weightR = doResponse ? 0.1 : 0.0;
     const double weightT = settings.runDistortion ? 0.08 : 0.0;
-    const double totalWeight = jmax (0.001, weightA + weightD + weightN + weightR + weightT);
+    const double weightP = settings.runParamNoise ? 1.0 : 0.0;
+    const double totalWeight = jmax (0.001, weightA + weightD + weightN + weightR + weightT + weightP);
 
     const auto startTest = [this]
     {
@@ -794,6 +797,14 @@ void TestRunner::run (TestReport& report)
             progressBase = (weightA + weightD + weightN + weightR) / totalWeight; progressSpan = weightT / totalWeight;
             startTest();
             runDistortion (report.distortion);
+        }
+
+        if (settings.runParamNoise)
+        {
+            phase = "Parameter noise";
+            progressBase = (weightA + weightD + weightN + weightR + weightT) / totalWeight; progressSpan = weightP / totalWeight;
+            startTest();
+            runParamNoise (report.paramNoise);
         }
     }
     catch (const Stopped&)
@@ -1861,4 +1872,267 @@ void TestRunner::runDistortion (DistortionResult& result)
 
     log ("Distortion: " + result.summary);
     for (auto& f : result.findings) log ("  " + f);
+}
+
+//==============================================================================
+//  Parameter noise: a few notes held while each parameter in turn is swept
+//  and jumped; clicks and zipper noise are what stands out from the held sound
+//==============================================================================
+ParamNoise::Signal TestRunner::renderPlan (const std::vector<ParamNoise::Move>& plan, int64 extra,
+                                           AudioProcessorParameter* param, const Script& script, SampleCheck::Tally& tally)
+{
+    const int64 total = ParamNoise::length (plan) + jmax ((int64) 0, extra);
+    const int bs = jmin (settings.blockSize, currentMaxBlock);
+    ParamNoise::Signal out ((size_t) jmin (numOutputs, 2), std::vector<float> ((size_t) total, 0.0f));
+
+    const Events sorted = gated (script.events, total);
+    size_t next = 0, step = 0;
+    MidiBuffer blockMidi;
+    float lastSet = -1.0f;
+
+    for (int64 pos = 0; pos < total;)
+    {
+        checkStop();
+
+        while (step + 1 < plan.size() && pos >= plan[step].end) ++step;
+        const auto& mv = plan[step];
+        const bool inPlan = pos < mv.end;
+
+        // the host's block grid, split where a step starts (a jump inside a
+        // block), and finer in a fast sweep
+        int64 n = jmin ((int64) (bs - (int) (pos % bs)), total - pos);
+        if (inPlan) n = jmin (n, mv.end - pos, (int64) mv.maxBlock (bs));
+
+        if (param != nullptr && inPlan)
+            if (const float v = mv.valueAt (pos); lastSet < 0.0f || std::abs (v - lastSet) > 1.0e-7f)
+            {
+                param->setValue (v);   // reaches the plug-in at the start of this block
+                lastSet = v;
+            }
+
+        blockMidi.clear();
+        while (next < sorted.size() && sorted[next].first < pos + n)
+        {
+            blockMidi.addEvent (sorted[next].second, (int) jmax ((int64) 0, sorted[next].first - pos));
+            ++next;
+        }
+
+        processOnce ((int) n, blockMidi, pos, &script.input);
+        const float* const* o = buffer.getArrayOfReadPointers();
+        tally.scan (o, numOutputs, (int) n, pos);
+        for (size_t ch = 0; ch < out.size(); ++ch)
+            std::copy (o[ch], o[ch] + n, out[ch].begin() + (std::ptrdiff_t) pos);
+
+        pos += n;
+    }
+    return out;
+}
+
+void TestRunner::runParamNoise (ParamNoiseResult& r)
+{
+    const double sr = settings.sampleRates.empty() ? 44100.0 : settings.sampleRates.front();
+    const int bs = settings.blockSize;
+    r.sampleRate = sr;
+    r.blockSize = bs;
+    r.notes = settings.paramNoiseNotes;
+    r.filter = settings.paramNoiseFilter.trim();
+    r.warnDb = settings.paramNoiseWarnDb;
+    r.failDb = settings.paramNoiseFailDb;
+
+    // ---- which parameters
+    StringArray parts;
+    for (auto& t : StringArray::fromTokens (r.filter, ",", "\""))
+        if (t.trim().isNotEmpty()) parts.add (t.trim());
+
+    auto& params = plugin.getParameters();
+    std::vector<int> chosen;
+    for (int i = 0; i < params.size(); ++i)
+    {
+        const auto name = params[i]->getName (256).trim();
+        bool wanted = ! isReadOnly (i) && ! isMidiStandIn (name);
+        if (wanted && ! parts.isEmpty())
+        {
+            wanted = false;
+            for (auto& part : parts) wanted = wanted || name.containsIgnoreCase (part);
+        }
+        if (wanted) chosen.push_back (i); else ++r.skipped;
+    }
+    if ((int) chosen.size() > settings.maxParameters)
+    {
+        r.skipped += (int) chosen.size() - settings.maxParameters;
+        chosen.resize ((size_t) jmax (0, settings.maxParameters));
+    }
+
+    if (chosen.empty())
+    {
+        r.verdict = Verdict::warn;
+        r.summary = parts.isEmpty() ? "The plug-in has no parameters to move."
+                                    : "No parameter's name contains " + parts.joinIntoString (" or ", 0) + ".";
+        log (r.summary);
+        return;
+    }
+
+    prepare (sr, bs);
+    const auto refPlan = ParamNoise::plan (sr, bs, 0.0f, 0, 1);
+    // every plan is this long, give or take a block per jump: the extra covers it
+    const int64 extra = (int64) (ParamNoise::randomJumps + 4) * bs;
+    const int64 noteOff = ParamNoise::length (refPlan) + extra - 1;
+    const auto script = play (r.notes, 0, noteOff, settings.velocity);
+    r.secondsPerParameter = (double) ParamNoise::length (refPlan) / sr;
+
+    StringArray noteNames;
+    for (int n : r.notes) noteNames.add (noteName (n));
+    log ("  " + String ((int) chosen.size()) + " parameter" + (chosen.size() == 1 ? "" : "s") + " to move, "
+         + String (r.secondsPerParameter, 1) + " s each, at " + rateName (sr) + " in blocks of " + String (bs) + ", "
+         + (isEffect ? "tones at " : "holding ") + noteNames.joinIntoString (", ")
+         + (r.skipped > 0 ? " (" + String (r.skipped) + " left out: read-only, MIDI stand-ins" + (parts.isEmpty() ? String() : ", not matching the filter") + " or over the limit)" : String()));
+
+    const auto trace = [] (const std::vector<float>& s)
+    {
+        constexpr int per = ParamNoiseCase::traceHop / ParamNoise::frame;
+        std::vector<float> t;
+        for (size_t f = 0; f < s.size(); f += per)
+        {
+            float m = 0;
+            for (size_t k = f; k < jmin (s.size(), f + per); ++k) m = jmax (m, s[k]);
+            t.push_back (ParamNoise::toDb (m));
+        }
+        return t;
+    };
+    const auto peakOf = [] (const ParamNoise::Signal& x)
+    {
+        float m = 0;
+        for (auto& ch : x) for (float v : ch) if (std::isfinite (v)) m = jmax (m, std::abs (v));
+        return m;
+    };
+
+    // ---- the notes held with nothing moving: the yardstick
+    setProgress (0.0, "the notes held, nothing moving");
+    restoreState();
+    plugin.reset();
+    SampleCheck::Tally heldTally;
+    const auto held = renderPlan (refPlan, extra, nullptr, script, heldTally);
+    noteSighting ("Parameter noise, nothing moving", heldTally);
+    r.heldPeakDbfs = toDb (peakOf (held));
+    if (r.heldPeakDbfs < -100.0f)
+        log ("  The held " + String (isEffect ? "tones come" : "notes come") + " out silent: clicks can still be heard against silence, but check the patch makes a sound.");
+
+    // ---- each parameter in turn
+    for (size_t k = 0; k < chosen.size(); ++k)
+    {
+        const int i = chosen[k];
+        auto* p = params[i];
+        ParamNoiseCase c;
+        c.index = i;
+        c.name = p->getName (256).trim();
+        c.numSteps = p->getNumSteps();
+        c.stepped = (p->isDiscrete() || p->isBoolean()) && c.numSteps >= 2 && c.numSteps <= 64;
+        setProgress ((double) (k + 1) / (double) (chosen.size() + 1), c.name);
+
+        const float userValue = i < (int) originalValues.size() ? originalValues[(size_t) i] : p->getValue();
+        const auto plan = ParamNoise::plan (sr, bs, userValue, c.stepped ? c.numSteps : 0, 1000u + (uint32) i);
+
+        p->setValue (plan.front().to);
+        plugin.reset();
+        SampleCheck::Tally tally;
+        const auto moved = renderPlan (plan, extra, p, script, tally);
+        p->setValue (userValue);
+
+        c.nonFinite = tally.bad();
+        c.badSamples = tally.nans + tally.infs;
+        c.peakDbfs = toDb (peakOf (moved));
+
+        const auto scores = ParamNoise::scores (moved, held);
+        const auto f = ParamNoise::judge (scores, plan, sr);
+        c.baselineDb = f.baselineDb;
+        c.worstDb = f.worstDb;
+        c.excessDb = f.excessDb;
+        c.traceDb = trace (scores);
+        for (size_t s = 0; s < plan.size(); ++s)
+        {
+            const auto& m = plan[s];
+            c.steps.push_back ({ m.label, (double) m.start / sr, (double) m.end / sr, m.moves(), f.moveExcessDb[s] });
+        }
+
+        int64 at = f.worstFrame >= 0 ? (int64) f.worstFrame * ParamNoise::frame + ParamNoise::frame / 2 : plan[1].start;
+        if (c.nonFinite && tally.firstBadSample >= 0) at = tally.firstBadSample;
+        c.worstSeconds = (double) at / sr;
+        if (f.worstMove >= 0) c.worstStep = plan[(size_t) f.worstMove].label;
+        if (c.nonFinite)
+            for (auto& m : plan)
+                if (at >= m.start && at < m.end) c.worstStep = m.label;
+
+        // half a second round the worst moment
+        {
+            const int64 len = jmin ((int64) (0.5 * sr), (int64) moved[0].size());
+            const int64 start = jlimit ((int64) 0, (int64) moved[0].size() - len, at - len / 2);
+            c.clipStart = (double) start / sr;
+            for (auto& ch : moved)
+            {
+                std::vector<float> part (ch.begin() + (std::ptrdiff_t) start, ch.begin() + (std::ptrdiff_t) (start + len));
+                for (auto& v : part) if (! std::isfinite (v)) v = 0.0f;
+                c.clip.push_back (std::move (part));
+            }
+        }
+
+        const auto where = " at " + String (c.worstSeconds, 2) + " s, " + c.worstStep;
+        if (c.nonFinite)
+        {
+            c.verdict = Verdict::fail;
+            c.detail = String (c.badSamples) + " NaN/Inf samples, the first" + where;
+        }
+        else if (c.peakDbfs < -100.0f && r.heldPeakDbfs >= -100.0f)
+        {
+            c.verdict = Verdict::info;
+            c.detail = "Silent all the way through (it starts at 0, which mutes it?): nothing to hear";
+        }
+        else if (c.excessDb >= r.failDb || c.excessDb >= r.warnDb)
+        {
+            c.verdict = c.excessDb >= r.failDb && ! c.stepped ? Verdict::fail : Verdict::warn;
+            c.detail = (c.excessDb >= r.failDb ? "A click " : "A small click or zipper step ") + String (c.excessDb, 1)
+                     + " dB above the held sound" + where
+                     + (c.stepped ? " (a " + String (c.numSteps) + "-way switch: a step is a real change of sound, so listen before blaming it)" : String());
+        }
+        else
+        {
+            c.verdict = Verdict::pass;
+            c.detail = "Nothing stands out: worst " + String (jmax (c.excessDb, -99.0f), 1) + " dB re the held sound" + (c.worstStep.isNotEmpty() ? ", " + c.worstStep : String());
+        }
+
+        log ("  " + c.name + ": " + verdictName (c.verdict) + "  " + c.detail);
+        r.cases.push_back (std::move (c));
+    }
+
+    // ---- the verdict, worst first
+    std::stable_sort (r.cases.begin(), r.cases.end(), [] (const ParamNoiseCase& a, const ParamNoiseCase& b)
+    {
+        if (a.verdict != b.verdict) return (int) a.verdict > (int) b.verdict;
+        return a.excessDb > b.excessDb;
+    });
+
+    int fails = 0, warns = 0, clean = 0;
+    for (auto& c : r.cases)
+    {
+        r.verdict = worst (r.verdict, c.verdict == Verdict::info ? Verdict::pass : c.verdict);
+        if (c.verdict == Verdict::fail) ++fails;
+        else if (c.verdict == Verdict::warn) ++warns;
+        else ++clean;
+        if (c.verdict == Verdict::fail || c.verdict == Verdict::warn)
+            r.findings.add ("[" + verdictName (c.verdict).toLowerCase() + "] " + c.name + ": " + c.detail);
+    }
+
+    r.summary << (int) r.cases.size() << " parameter" << (r.cases.size() == 1 ? "" : "s") << " moved: ";
+    if (fails + warns == 0)
+        r.summary << "no clicks or zipper noise stand out from the held sound.";
+    else
+    {
+        StringArray bits;
+        if (fails > 0) bits.add (String (fails) + " click" + (fails == 1 ? "" : "s"));
+        if (warns > 0) bits.add (String (warns) + " borderline");
+        bits.add (String (clean) + " clean");
+        const auto& w = r.cases.front();
+        r.summary << bits.joinIntoString (", ") << ". Worst: " << w.name << ", "
+                  << (w.nonFinite ? String ("NaN/Inf") : "+" + String (w.excessDb, 1) + " dB") << " (" << w.worstStep << ").";
+    }
+    log ("  " + r.summary);
 }

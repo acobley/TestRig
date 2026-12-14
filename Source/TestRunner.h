@@ -2,6 +2,7 @@
 
 #include "TestTypes.h"
 #include "SampleCheck.h"
+#include "ParamNoise.h"
 #include <atomic>
 #include <functional>
 
@@ -141,6 +142,13 @@ private:
     void runNaN (NaNResult&);
     void runResponse (ResponseResult&);
     void runDistortion (DistortionResult&);
+    void runParamNoise (ParamNoiseResult&);
+
+    /** Parameter noise: renders the plan's length (and `extra` samples more),
+        moving `param` as the plan says (nullptr: nothing moves), each host
+        block split where a step starts, with `script` playing throughout. */
+    ParamNoise::Signal renderPlan (const std::vector<ParamNoise::Move>& plan, juce::int64 extra,
+                                   juce::AudioProcessorParameter* param, const Script& script, SampleCheck::Tally& tally);
 
     void denormalPass (DenormalRun&, bool flushToZero, std::vector<float>* keep,
                        const std::vector<float>* compareWith, juce::int64& firstDifference,

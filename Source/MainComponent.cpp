@@ -173,8 +173,17 @@ MainComponent::MainComponent()
     exportButton.onClick = [this] { exportReport(); };
     pdfButton.setTooltip ("Save the report as one PDF: the verdicts and summary, then a page per results tab");
     pdfButton.onClick = [this] { savePdfAs(); };
-    for (auto* b : { &editButton, &runButton, &stopButton, &exportButton, &pdfButton })
+    paramNoiseButton.setTooltip ("Not part of Run Tests: hold three notes (an effect: tones at their pitches) while each parameter in turn "
+                                 "is swept slowly, swept fast and jumped, and find the ones that click or make zipper noise. "
+                                 "Offline, so seconds to a minute or two. The box beside it keeps only parameters whose names contain what you type.");
+    paramNoiseButton.onClick = [this] { startRun (true); };
+    paramFilter.setTextToShowWhenEmpty ("every parameter, or e.g. cutoff, res", Theme::inkDim);
+    paramFilter.setTooltip ("Parameter noise: only the parameters whose names contain one of these comma-separated parts (empty: all of them)");
+    paramFilter.setText (properties.getUserSettings()->getValue ("paramNoiseFilter"), false);
+    paramFilter.onReturnKey = [this] { startRun (true); };
+    for (auto* b : { &editButton, &runButton, &stopButton, &exportButton, &pdfButton, &paramNoiseButton })
         addAndMakeVisible (b);
+    addAndMakeVisible (paramFilter);
 
     addAndMakeVisible (progressBar);
     statusLabel.setColour (Label::textColourId, Theme::inkDim);
@@ -200,12 +209,13 @@ MainComponent::MainComponent()
     tabs.addTab ("NaN / Inf", Theme::page, &nanView, false);
     tabs.addTab ("Response", Theme::page, &responseView, false);
     tabs.addTab ("Distortion", Theme::page, &distortionView, false);
+    tabs.addTab ("Param noise", Theme::page, &paramNoiseView, false);
     tabs.addTab ("Settings", Theme::page, &settingsView, false);
     tabs.addTab ("Log", Theme::page, &logView, false);
     addAndMakeVisible (tabs);
 
     summaryView.onOpenTab = [this] (int t) { tabs.setCurrentTabIndex (t); };
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &distortionView, &settingsView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &distortionView, &paramNoiseView, &settingsView })
     {
         v->setReport (nullptr);
         v->addMouseListener (this, true);   // right-click: the copy menu
@@ -449,6 +459,7 @@ void MainComponent::saveSettings()
     p->setValue ("response", responseToggle.getToggleState());
     p->setValue ("distortion", distortionToggle.getToggleState());
     p->setValue ("thdHz", thdHzBox.getSelectedId());
+    p->setValue ("paramNoiseFilter", paramFilter.getText().trim());
     p->saveIfNeeded();
 }
 
@@ -474,6 +485,8 @@ void MainComponent::updateButtons()
     editButton.setEnabled (! running && ready);
     exportButton.setEnabled (! running && lastReport != nullptr);
     pdfButton.setEnabled (! running && lastReport != nullptr);
+    paramNoiseButton.setEnabled (! running && ready && anyRate);
+    paramFilter.setEnabled (! running);
     picker->setEnabled (! running);
 
     for (Component* c : { (Component*) &blockBox, (Component*) &lowNoteBox, (Component*) &highNoteBox, (Component*) &stepBox,
@@ -484,17 +497,26 @@ void MainComponent::updateButtons()
 }
 
 //==============================================================================
-void MainComponent::startRun()
+void MainComponent::startRun (bool paramNoise)
 {
     if (instance == nullptr || loading || run != nullptr) return;
 
     saveSettings();
     editorWindow.reset();   // nothing else touches the plug-in during the run
 
-    logView.clear();
-    appendLog ("Testing " + description.name + " (" + description.fileOrIdentifier + ")");
+    auto s = readSettings();
+    if (paramNoise)
+    {
+        // on its own: the standard tests aren't part of it
+        s.runAliasing = s.runDenormals = s.runNaN = s.runResponse = s.runDistortion = false;
+        s.runParamNoise = true;
+        s.paramNoiseFilter = paramFilter.getText().trim();
+    }
 
-    run = std::make_unique<RunThread> (*instance, readSettings(), description);
+    logView.clear();
+    appendLog ((paramNoise ? "Parameter noise: " : "Testing ") + description.name + " (" + description.fileOrIdentifier + ")");
+
+    run = std::make_unique<RunThread> (*instance, s, description);
     run->startThread (Thread::Priority::high);
     progress = 0;
     startTimerHz (20);
@@ -527,7 +549,7 @@ void MainComponent::finishRun()
     run.reset();
     progress = 1.0;
 
-    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &distortionView, &settingsView })
+    for (ReportView* v : std::initializer_list<ReportView*> { &summaryView, &aliasView, &denormalView, &nanView, &responseView, &distortionView, &paramNoiseView, &settingsView })
         v->setReport (lastReport);
 
     const auto v = lastReport->overall();
@@ -535,7 +557,7 @@ void MainComponent::finishRun()
                          : (lastReport->cancelled ? "Stopped. " : "Finished: ") + verdictName (v) + " in "
                            + String (lastReport->secondsTaken, 1) + " s", dontSendNotification);
     appendLog ("\n" + ReportText::make (*lastReport));
-    tabs.setCurrentTabIndex (0);
+    tabs.setCurrentTabIndex (lastReport->settings.runParamNoise && lastReport->error.isEmpty() ? paramNoiseTab : 0);
     updateButtons();
 
     if (exportAfterRun != File())
@@ -580,8 +602,11 @@ void MainComponent::exportTo (File parent)
     dir.createDirectory();
 
     dir.getChildFile ("summary.txt").replaceWithText (ReportText::make (*lastReport));
-    dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (*lastReport));
-    dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (*lastReport));
+    if (! lastReport->settings.runParamNoise)   // (a parameter noise run is a run of its own)
+    {
+        dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (*lastReport));
+        dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (*lastReport));
+    }
     dir.getChildFile ("settings.csv").replaceWithText (ReportText::settingsCsv (*lastReport));
     if (lastReport->isEffect)
         dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (*lastReport));
@@ -589,6 +614,11 @@ void MainComponent::exportTo (File parent)
     {
         dir.getChildFile ("distortion.csv").replaceWithText (ReportText::distortionCsv (*lastReport));
         dir.getChildFile ("distortion-spectrum.csv").replaceWithText (ReportText::distortionSpectrumCsv (*lastReport));
+    }
+    if (lastReport->paramNoise.verdict != Verdict::notRun)
+    {
+        dir.getChildFile ("param-noise.csv").replaceWithText (ReportText::paramNoiseCsv (*lastReport));
+        ReportText::writeParamNoiseClips (*lastReport, dir.getChildFile ("param-noise-clips"), false);
     }
     dir.getChildFile ("log.txt").replaceWithText (logView.getText());
     savePdf (dir.getChildFile ("report.pdf"));
@@ -601,11 +631,15 @@ void MainComponent::exportTo (File parent)
     }
 
     const int current = tabs.getCurrentTabIndex();
-    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png", "5-response.png", "6-distortion.png", "7-settings.png" };
-    for (int i = 0; i < 7; ++i)
+    // tab indices as in the constructor
+    const char* names[] { "1-summary.png", "2-aliasing.png", "3-denormals.png", "4-nan-inf.png", "5-response.png", "6-distortion.png", "8-param-noise.png", "7-settings.png" };
+    const bool paramNoiseOnly = lastReport->settings.runParamNoise;
+    for (int i = 0; i < 8; ++i)
     {
+        if (paramNoiseOnly && i >= 1 && i <= 5) continue;   // the standard tests didn't run
         if (i == 4 && ! lastReport->isEffect) continue;
         if (i == 5 && lastReport->distortion.verdict == Verdict::notRun) continue;
+        if (i == paramNoiseTab && lastReport->paramNoise.verdict == Verdict::notRun) continue;
         tabs.setCurrentTabIndex (i);
         if (auto* c = tabs.getCurrentContentComponent())
         {
@@ -658,7 +692,7 @@ bool MainComponent::savePdf (const File& file)
 
     // Each tab drawn at a fixed size, so the PDF looks the same whatever
     // the window's size, at 2x for sharpness. Tab indices as in the
-    // constructor: 0 summary, 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 distortion.
+    // constructor: 0 summary, 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 distortion, 6 parameter noise.
     struct Tab { int index; String title; const Verdict verdict; String summary; bool ran; };
     const Tab list[] {
         { 0, "Summary",            r.overall(),         {},                   r.error.isEmpty() },
@@ -667,6 +701,7 @@ bool MainComponent::savePdf (const File& file)
         { 3, "NaN / Inf",          r.nan.verdict,       r.nan.summary,        r.nan.verdict != Verdict::notRun },
         { 4, "Frequency response", r.response.verdict,  r.response.summary,   r.isEffect && r.response.verdict != Verdict::notRun },
         { 5, "Distortion",         r.distortion.verdict, r.distortion.summary, r.distortion.verdict != Verdict::notRun },
+        { paramNoiseTab, "Parameter noise", r.paramNoise.verdict, r.paramNoise.summary, r.paramNoise.verdict != Verdict::notRun },
     };
 
     const Rectangle<int> size (0, 0, 1500, 920);
@@ -732,7 +767,10 @@ void MainComponent::runFromCommandLine (const StringArray& args)
                     for (auto* p : instance->getParameters())
                         if (p->getName (256).equalsIgnoreCase (args[i + 1].upToFirstOccurrenceOf ("=", false, false).trim()))
                             p->setValue (jlimit (0.0f, 1.0f, args[i + 1].fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
-            startRun();
+            const int ps = args.indexOf ("--param-sweep");
+            if (ps >= 0)
+                paramFilter.setText (ps + 1 < args.size() && ! args[ps + 1].startsWith ("--") ? args[ps + 1] : String(), false);
+            startRun (ps >= 0);
         };
         return;
     }
@@ -775,6 +813,11 @@ void MainComponent::resized()
     editButton.setBounds (row1.removeFromLeft (110));
     row1.removeFromLeft (6);
     runButton.setBounds (row1);
+    left.removeFromBottom (6);
+    auto row0 = left.removeFromBottom (30);
+    paramNoiseButton.setBounds (row0.removeFromLeft (130));
+    row0.removeFromLeft (6);
+    paramFilter.setBounds (row0.reduced (0, 2));
     left.removeFromBottom (6);
     loadedLabel.setBounds (left.removeFromBottom (22));
     left.removeFromBottom (10);

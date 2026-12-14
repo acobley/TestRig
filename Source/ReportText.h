@@ -37,6 +37,21 @@ namespace ReportText
     juce::String responseText (const TestReport&);
     juce::String distortionText (const TestReport&);
 
+    /** Parameter noise: the verdict, then one line per parameter, worst first. */
+    juce::String paramNoiseText (const TestReport&);
+
+    /** Parameter noise: one CSV row per parameter moved. */
+    juce::String paramNoiseCsv (const TestReport&);
+
+    /** Parameter noise: a WAV (24-bit, the test's rate) of the half second
+        round each parameter's worst moment, named "<verdict> <name>.wav", in
+        `folder` (made if needed). Only the WARN and FAIL ones unless `all`.
+        Returns how many were written. */
+    int writeParamNoiseClips (const TestReport&, const juce::File& folder, bool all);
+
+    /** One parameter's clip as a WAV file. */
+    bool writeClip (const ParamNoiseCase&, double sampleRate, const juce::File&);
+
     /** Parameters as a tab-separated table (pastes into a spreadsheet), with a heading row. */
     juce::String paramTable (const std::vector<const ParamSetting*>&);
 

@@ -81,7 +81,7 @@ public:
             if (cards[i].contains (e.position) && owner.onOpenTab)
                 owner.onOpenTab (cardTab[i]);
         if (settingsLine.contains (e.position) && owner.onOpenTab)
-            owner.onOpenTab (6);
+            owner.onOpenTab (7);
     }
 
     /** The whole card, uncut, wherever the mouse is over one. */
@@ -114,7 +114,7 @@ public:
 
 private:
     SummaryView& owner;
-    static constexpr int maxCards = 5;
+    static constexpr int maxCards = 6;
     Rectangle<float> cards[maxCards], footers[maxCards];   // footers: the "See the graphs" links
     int cardTab[maxCards] {};         // the results tab each card opens
     Rectangle<float> settingsLine;
@@ -426,12 +426,27 @@ private:
         }
     }
 
+    {
+        auto& pn = rp->paramNoise;
+        c[5] = { "Parameter noise", "Does moving a parameter click or make zipper noise?", pn.verdict, pn.summary, {} };
+        int f = 0, w = 0;
+        for (auto& k : pn.cases) { if (k.verdict == Verdict::fail) ++f; else if (k.verdict == Verdict::warn) ++w; }
+        if (pn.verdict != Verdict::notRun)
+        {
+            c[5].lines.add (String ((int) pn.cases.size()) + " moved:  " + String (f) + " click" + (f == 1 ? "" : "s") + ",  " + String (w) + " borderline");
+            if (! pn.cases.empty() && (f + w) > 0)
+                c[5].lines.add ("Worst: " + pn.cases.front().name);
+        }
+    }
+
     // the cards shown, in order, and the tab each opens
     {
         Card shown[maxCards];
-        const int tabOf[] { 1, 2, 3, 4, 5 };
+        const int tabOf[] { 1, 2, 3, 4, 5, 6 };
+        const bool paramNoiseOnly = rp->settings.runParamNoise;   // a run of its own
         for (int i = 0; i < maxCards; ++i)
         {
+            if (paramNoiseOnly != (i == 5)) continue;
             if (i == 3 && ! rp->isEffect) continue;
             shown[numCards] = c[i];
             shown[numCards].tab = tabOf[i];

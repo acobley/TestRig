@@ -27,6 +27,14 @@
 //     --gate-note 69          the note held (MIDI number, default 69 = A4); --no-gate holds none
 //     --no-profile            don't apply a known instrument's settings for its input (Minisonic: TestRig
 //                             patches EXT IN into the filter for the run unless EXT IN is patched already)
+//     --param-sweep ["cut,res"]  the parameter noise test, on its own (not part of the standard run):
+//                             hold C2, C4 and C6 (an effect: tones at their pitches) while each
+//                             parameter in turn is swept slowly, swept fast and jumped, and flag
+//                             clicks and zipper noise against the same notes held with nothing moving.
+//                             The optional list keeps only parameters whose names contain one of
+//                             the comma-separated parts, to rerun the ones that failed. With --csv,
+//                             also writes param-noise.csv and a WAV per flagged parameter (the half
+//                             second round its worst moment) in param-noise-clips/
 //     --csv <folder>          also write aliasing.csv, nan-cases.csv, distortion.csv,
 //                             distortion-spectrum.csv (and response.csv) there
 //     --settle 2              seconds to run the message loop after loading, before testing
@@ -131,6 +139,7 @@ int main (int argc, char* argv[])
                      "                   [--tail 20] [--only aliasing,denormals,nan,response,distortion] [--sweep 3] [--params 256] [--level -6]\n"
                      "                   [--thd-hz 1000] [--thd-level -6] [--program Name] [--set Name=0.5] [--csv folder] [--settle 2]\n"
                      "                   [--as-effect] [--input-bus 1] [--gate-note 69] [--no-gate] [--no-profile]\n"
+                     "                   [--param-sweep [\"part,part\"]]   parameter noise only: clicks and zipper noise as each parameter moves\n"
                      "       TestRigCli --list [--path <folder>]... [--no-probe]   list the plug-ins found (with --path: VST3s in those folders only)\n"
                      "       TestRigCli --version\n";
         return 2;
@@ -159,6 +168,14 @@ int main (int argc, char* argv[])
         s.runNaN = v.containsIgnoreCase ("nan");
         s.runResponse = v.contains ("response");
         s.runDistortion = v.contains ("distortion") || v.containsIgnoreCase ("thd");
+    }
+    if (const int ps = args.indexOf ("--param-sweep"); ps >= 0)
+    {
+        // on its own: it's a separate, longer run, not one of the standard tests
+        s.runAliasing = s.runDenormals = s.runNaN = s.runResponse = s.runDistortion = false;
+        s.runParamNoise = true;
+        if (ps + 1 < args.size() && ! args[ps + 1].startsWith ("--"))
+            s.paramNoiseFilter = args[ps + 1];
     }
     if (auto v = value ("--sweep"); v.isNotEmpty())  s.sweepSeconds = jlimit (0.5, 30.0, v.getDoubleValue());
     s.instrumentAsEffect = args.contains ("--as-effect") || args.contains ("--sidechain");
@@ -289,8 +306,11 @@ int main (int argc, char* argv[])
     {
         auto dir = File::getCurrentWorkingDirectory().getChildFile (v);
         dir.createDirectory();
-        dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (report));
-        dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (report));
+        if (! s.runParamNoise)   // (a parameter noise run is a run of its own)
+        {
+            dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (report));
+            dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (report));
+        }
         dir.getChildFile ("settings.csv").replaceWithText (ReportText::settingsCsv (report));
         if (report.isEffect)
             dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (report));
@@ -298,6 +318,12 @@ int main (int argc, char* argv[])
         {
             dir.getChildFile ("distortion.csv").replaceWithText (ReportText::distortionCsv (report));
             dir.getChildFile ("distortion-spectrum.csv").replaceWithText (ReportText::distortionSpectrumCsv (report));
+        }
+        if (report.paramNoise.verdict != Verdict::notRun)
+        {
+            dir.getChildFile ("param-noise.csv").replaceWithText (ReportText::paramNoiseCsv (report));
+            const int clips = ReportText::writeParamNoiseClips (report, dir.getChildFile ("param-noise-clips"), false);
+            if (clips > 0) std::cerr << clips << " clip" << (clips == 1 ? "" : "s") << " written to " << dir.getChildFile ("param-noise-clips").getFullPathName() << "\n";
         }
         std::cerr << "CSV written to " << dir.getFullPathName() << "\n";
     }

@@ -54,7 +54,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 distortion, 6 settings
+    std::function<void (int tab)> onOpenTab;   // 1 aliasing, 2 denormals, 3 NaN/Inf, 4 response, 5 distortion, 6 parameter noise, 7 settings
 
 private:
     class Content;
@@ -204,6 +204,41 @@ private:
     const DistortionRate* rate() const;
     Theme::PlotArea plot() const;
     juce::StringArray shownFindings() const;   // the selected rate's, and the notes for all
+};
+
+//==============================================================================
+/** Parameter noise (opt-in): the parameters worst first; for the one picked,
+    its click score through the render and the output round its worst moment,
+    with Listen and Save Clip. */
+class ParamNoiseView final : public ReportView,
+                             private juce::ListBoxModel
+{
+public:
+    ParamNoiseView();
+    void setReport (std::shared_ptr<const TestReport>) override;
+    juce::String copyText() const override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    std::shared_ptr<const TestReport> report;
+    juce::ListBox list { {}, this };
+    juce::TextButton listenButton { "Listen" }, saveButton { "Save clip..." };
+    juce::Rectangle<float> headerArea, listHeading, traceArea, clipHeading, clipArea;
+    juce::Point<float> mouse { -1, -1 };
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    const ParamNoiseCase* selected() const;
+    Theme::PlotArea tracePlot (const ParamNoiseCase&) const;
+    Theme::PlotArea clipPlot (const ParamNoiseCase&) const;
+    void listen();
+    void saveClip();
+
+    int getNumRows() override;
+    void paintListBoxItem (int row, juce::Graphics&, int width, int height, bool selected) override;
+    void selectedRowsChanged (int) override { repaint(); }
 };
 
 //==============================================================================
