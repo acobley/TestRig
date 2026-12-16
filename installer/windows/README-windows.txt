@@ -19,6 +19,15 @@ trusts. Choose "More info", then "Run anyway".
 
 Needs 64-bit Windows 10 or 11. No Visual C++ Redistributable is needed.
 
+Without installing
+------------------
+Where installers aren't allowed (a university or work PC, for one), use
+TestRig-<version>-windows-portable.zip instead. Unzip it anywhere you can
+write, such as Documents or a USB stick, and run TestRig.exe from the
+folder. Nothing is installed and no administrator rights are needed; to
+remove it, delete the folder. Settings are kept in your user profile
+(%APPDATA%\TestRig), the same as the installed version.
+
 Uninstall
 ---------
 Settings > Apps > Installed apps > TestRig > Uninstall (or Control Panel >

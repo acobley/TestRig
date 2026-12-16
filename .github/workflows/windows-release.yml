@@ -1,11 +1,12 @@
-# Build the Windows installer (setup.exe) for a release and attach it to that
-# release.
+# Build the Windows installer (setup.exe) and a portable zip (TestRig.exe to
+# run without installing, for PCs that refuse installers, such as university
+# networks) for a release, and attach both to that release.
 #
 # Started by installer/publish-release.sh once it has created the GitHub
 # release (gh workflow run windows-release.yml --ref v<version> -f tag=v<version>),
 # or by hand: Actions > Windows release > Run workflow, with the tag.
 # It builds the tagged commit, so the installer and the Mac .pkg come from the
-# same source. Re-running it replaces the installer (--clobber). The Windows
+# same source. Re-running it replaces both (--clobber). The Windows
 # release is TestRig.exe only: TestRigCli is built and tested (ctest runs it)
 # but not shipped.
 name: Windows release
@@ -116,15 +117,36 @@ jobs:
           WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
           WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
         run: installer/windows/sign.ps1 ${{ steps.installer.outputs.setup }}
+
+      # The same signed TestRig.exe, to run without installing: some PCs
+      # (university networks, for one) won't run an installer but will run an
+      # exe from a zip. A folder inside, so unzipping doesn't scatter files.
+      - name: Build portable zip
+        id: portable
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $dir = "build/portable/TestRig-$env:VERSION-windows-portable"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item build/TestRig_artefacts/Release/TestRig.exe $dir
+          Copy-Item installer/windows/README-windows.txt $dir
+          $zip = "build/installer/TestRig-$env:VERSION-windows-portable.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path $dir -DestinationPath $zip
+          if (-not (Test-Path $zip)) { throw "no zip at $zip" }
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
       - name: Checksum
         shell: bash
         env:
           SETUP: ${{ steps.installer.outputs.setup }}
+          ZIP: ${{ steps.portable.outputs.zip }}
         run: |
           # after signing: the signature changes the bytes
-          cd "$(dirname "$SETUP")"
-          sha256sum "$(basename "$SETUP")" > "$(basename "$SETUP").sha256"
-          cat "$(basename "$SETUP").sha256"
+          for f in "$SETUP" "$ZIP"; do
+            ( cd "$(dirname "$f")" && sha256sum "$(basename "$f")" > "$(basename "$f").sha256" && cat "$(basename "$f").sha256" )
+          done
 
       - name: Attach to the release
         shell: bash
@@ -132,6 +154,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           SETUP: ${{ steps.installer.outputs.setup }}
+          ZIP: ${{ steps.portable.outputs.zip }}
         run: |
-          gh release upload "$TAG" "$SETUP" "$SETUP.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$SETUP" "$SETUP.sha256" "$ZIP" "$ZIP.sha256" --clobber --repo "$GITHUB_REPOSITORY"
           echo "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$SETUP")"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$ZIP")"

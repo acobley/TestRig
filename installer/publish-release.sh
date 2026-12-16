@@ -22,7 +22,7 @@
 #
 #   After the release is created, this runs the windows-release.yml workflow
 #   on the tag (gh workflow run), waits for it (gh run watch) and prints the
-#   setup.exe's URL. The workflow builds the TAGGED commit, so that commit must
+#   URLs of the setup.exe and the portable zip. The workflow builds the TAGGED commit, so that commit must
 #   contain .github/workflows/windows-release.yml: this refuses to start if it
 #   doesn't (a release from before the Windows build existed: --no-windows).
 #   If the Windows build fails, the Mac release is already published; fix it
@@ -209,6 +209,7 @@ run gh release create "$TAG" "$PKG" --repo "$repo" --title "$NAME $VERSION" --no
 
 #--- the Windows installer, built by GitHub Actions from the same tag -----
 WIN_SETUP="$NAME-$VERSION-windows-setup.exe"
+WIN_ZIP="$NAME-$VERSION-windows-portable.zip"
 win_ok=0
 if [ "$WINDOWS" = 1 ]; then
     say "starting the Windows build ($WIN_WORKFLOW) on $TAG"
@@ -256,10 +257,11 @@ echo "      https://github.com/$repo/releases/tag/$TAG"
 echo "      https://github.com/$repo/releases/download/$TAG/$NAME-$VERSION.pkg"
 if [ "$WINDOWS" = 1 ] && { [ "$DRY_RUN" = 1 ] || [ "$win_ok" = 1 ]; }; then
     echo "      https://github.com/$repo/releases/download/$TAG/$WIN_SETUP"
-    echo "      (and $WIN_SETUP.sha256 beside it)"
+    echo "      https://github.com/$repo/releases/download/$TAG/$WIN_ZIP"
+    echo "      (each with its .sha256 beside it)"
 fi
 echo
-echo "    The .pkg (and the Windows setup.exe) are RELEASE ASSETS: under Releases, not in the"
+echo "    The .pkg (and the Windows setup.exe and zip) are RELEASE ASSETS: under Releases, not in the"
 echo "    repository's file list. Download it from that URL in a browser and"
 echo "    install from the download - a browser sets the quarantine attribute"
 echo "    that makes Gatekeeper check it; curl and scp do not."

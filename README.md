@@ -349,8 +349,10 @@ machine in the loop yet.
 - `.github/workflows/windows-release.yml`: started by `publish-release.sh`
   after it creates a release, or by hand with a tag. It checks out the tag,
   checks the tag matches `APP_VERSION`, builds, runs `ctest`, builds and
-  signs the installer, and attaches `TestRig-<version>-windows-setup.exe` and
-  its `.sha256` to that release. The Windows release is the app only:
+  signs the installer, zips the same signed `TestRig.exe` (with
+  `README-windows.txt`) into `TestRig-<version>-windows-portable.zip`, and
+  attaches both, each with its `.sha256`, to that release. The zip is for PCs
+  that won't run an installer, such as university networks. The Windows release is the app only:
   TestRigCli is built and tested but not shipped.
 
 Both cache JUCE (keyed on its version) and hand it to FetchContent with
@@ -384,7 +386,9 @@ go to CMake (`setup-vs.bat -DJUCE_DIR=C:\src\JUCE`). The app is
 
 **Running it on a PC**: run `TestRig-<version>-windows-setup.exe`; it installs
 TestRig into Program Files with a Start menu shortcut (see
-`installer/windows/README-windows.txt`, which it installs too). It is
+`installer/windows/README-windows.txt`, which it installs too). Where
+installers aren't allowed, unzip `TestRig-<version>-windows-portable.zip`
+anywhere and run `TestRig.exe` from it: nothing is installed. It is
 self-signed, so SmartScreen warns: More info > Run anyway. Scan finds
 VST3s in `C:\Program Files\Common Files\VST3` and
 `%LOCALAPPDATA%\Programs\Common\VST3`.

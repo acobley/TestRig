@@ -113,8 +113,9 @@ Releases, not in the repository's files.
 After creating the release it starts `.github/workflows/windows-release.yml`
 on the tag (`gh workflow run windows-release.yml --ref v<version> -f tag=v<version>`),
 waits for it with `gh run watch`, and prints the URL of
-`TestRig-<version>-windows-setup.exe` (and its `.sha256`), which the workflow
-attaches to the same release. The workflow builds the tagged commit, so that commit must contain
+`TestRig-<version>-windows-setup.exe` and
+`TestRig-<version>-windows-portable.zip` (each with its `.sha256`), which the
+workflow attaches to the same release. The workflow builds the tagged commit, so that commit must contain
 the workflow: the script refuses before doing anything if it doesn't.
 `--no-windows` publishes the Mac `.pkg` only. If the Windows build fails, the
 Mac release is already out; the script prints the log command and how to run
@@ -127,7 +128,10 @@ The Windows release is an Inno Setup installer,
 like VocalProcessor's and WornVinyl's (ISCC, installed from Chocolatey if the
 runner lacks it). It installs `TestRig.exe` and `README-windows.txt` into
 `Program Files\TestRig`, adds a Start menu shortcut (a desktop one if ticked)
-and an uninstaller. TestRigCli is **not** in the Windows release: CI still
+and an uninstaller. Beside it the workflow attaches
+`TestRig-<version>-windows-portable.zip`: the same signed `TestRig.exe` and
+`README-windows.txt` in a folder, to run without installing, for PCs that
+refuse installers (university networks). TestRigCli is **not** in the Windows release: CI still
 builds it, because `ctest` runs it, but it isn't packaged. By hand on a PC:
 `iscc /DAppVersion=<version> installer\windows\TestRig.iss`, after a Release build.
 

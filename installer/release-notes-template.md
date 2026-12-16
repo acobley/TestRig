@@ -26,6 +26,12 @@ self-signed (publisher "AE Cobley"), not signed by an authority Windows
 trusts, so SmartScreen warns: choose More info > Run anyway. Its SHA-256
 is in `TestRig-__VERSION__-windows-setup.exe.sha256` beside it.
 
+**Windows without installing:** `TestRig-__VERSION__-windows-portable.zip`, for
+PCs that won't run an installer (university networks, for one). Unzip it
+anywhere and run `TestRig.exe` from the folder; nothing is installed, and
+deleting the folder removes it. The same signed `TestRig.exe` as the
+installer's; SHA-256 in `TestRig-__VERSION__-windows-portable.zip.sha256`.
+
 ## Uninstall
 
 On the Mac:

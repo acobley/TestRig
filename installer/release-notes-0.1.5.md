@@ -28,6 +28,9 @@ PDF report. TestRigCli runs the same tests from Terminal.
   MS-20 check the signature of the app they run in. A local build is now
   signed (ad hoc), so they no longer open in demo mode. The installed
   release was signed already and wasn't affected.
+- **Windows: a portable zip.** Beside the installer, each release now has
+  `TestRig-0.1.5-windows-portable.zip` with `TestRig.exe` in it, to run
+  without installing on PCs that block installers.
 
 ## Install
 
@@ -45,6 +48,12 @@ release is the app only: TestRigCli is not included. The installer is
 self-signed (publisher "AE Cobley"), not signed by an authority Windows
 trusts, so SmartScreen warns: choose More info > Run anyway. Its SHA-256
 is in `TestRig-0.1.5-windows-setup.exe.sha256` beside it.
+
+**Windows without installing:** `TestRig-0.1.5-windows-portable.zip`, for
+PCs that won't run an installer (university networks, for one). Unzip it
+anywhere and run `TestRig.exe` from the folder; nothing is installed, and
+deleting the folder removes it. The same signed `TestRig.exe` as the
+installer's; SHA-256 in `TestRig-0.1.5-windows-portable.zip.sha256`.
 
 ## Uninstall
 
