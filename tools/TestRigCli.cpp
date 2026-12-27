@@ -308,6 +308,7 @@ int main (int argc, char* argv[])
     {
         auto dir = File::getCurrentWorkingDirectory().getChildFile (v);
         dir.createDirectory();
+        dir.getChildFile ("summary.txt").replaceWithText (ReportText::make (report));   // says what the CSVs were measured on
         if (! s.runParamNoise)   // (a parameter noise run is a run of its own)
         {
             dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (report));

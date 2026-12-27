@@ -279,6 +279,12 @@ private:
     SelectableText::drawText (g, sub, r.removeFromTop (20), Justification::centredLeft);
     spot (measuring, r.withHeight (18), rp->plugin.fileOrIdentifier);
     SelectableText::drawText (g, rp->plugin.fileOrIdentifier, r.removeFromTop (18), Justification::centredLeft);
+    if (! rp->machine.isEmpty())
+    {
+        const auto on = "Tested on " + rp->machine.describe();
+        spot (measuring, r.withHeight (18), on);
+        SelectableText::drawFittedText (g, on, r.removeFromTop (18).toNearestInt(), Justification::centredLeft, 1, 0.7f);
+    }
 
     if (rp->extInput.used)
     {

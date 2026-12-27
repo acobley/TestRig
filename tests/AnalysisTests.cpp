@@ -5,6 +5,7 @@
 #include "../Source/DistortionAnalysis.h"
 #include "../Source/ExtInput.h"
 #include "../Source/ParamNoise.h"
+#include "../Source/MachineInfo.h"
 #include <iostream>
 #include <limits>
 
@@ -481,6 +482,20 @@ int main()
             check (soft.excessDb < 6.0f, what + ": the same gain smoothed over 5 ms doesn't (under +6 dB)");
             check (still.excessDb < 1.0f, what + ": nothing moving, nothing stands out");
         }
+    }
+
+    std::cout << "\nThe machine the report names\n";
+    {
+        const auto pc = [] (const char* maker, const char* product, const char* version) { return MachineInfo::pcModel (maker, product, version); };
+        check (pc ("Dell Inc.", "XPS 15 9520", "") == "Dell Inc. XPS 15 9520", "a PC's maker and model");
+        check (pc ("LENOVO", "21AH00BDUK", "ThinkPad T14 Gen 3") == "LENOVO ThinkPad T14 Gen 3 (21AH00BDUK)", "Lenovo's name is in the version");
+        check (pc ("HP", "HP EliteBook 840 G8", "") == "HP EliteBook 840 G8", "the maker isn't repeated");
+        check (pc ("System manufacturer", "System Product Name", "System Version").isEmpty(), "a self-built PC's placeholders are left out");
+        check (pc ("To Be Filled By O.E.M.", "To Be Filled By O.E.M.", "").isEmpty() && pc ("ACME", "Default string", "").isEmpty(), "so are these");
+
+        const auto m = MachineInfo::current();
+        std::cout << "    this one: " << m.describe() << "\n";
+        check (m.os.isNotEmpty() && m.processor.isNotEmpty() && m.memory.isNotEmpty() && m.process.isNotEmpty(), "this machine is described");
     }
 
     std::cout << (failures == 0 ? "\nAll passed\n" : "\nFAILURES: ") << (failures == 0 ? "" : juce::String (failures).toRawUTF8()) << "\n";

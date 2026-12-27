@@ -67,6 +67,8 @@ String make (const TestReport& r)
       << r.plugin.fileOrIdentifier << "\n"
       << r.started.toString (true, true) << ", took " << String (r.secondsTaken, 1) << " s"
       << (r.cancelled ? "  ** STOPPED before the end **" : "") << "\n";
+    if (! r.machine.isEmpty())
+        s << "Tested on " << r.machine.describe() << "\n";
 
     String rates;
     for (double sr : r.settings.sampleRates) rates << (rates.isEmpty() ? "" : ", ") << sr;

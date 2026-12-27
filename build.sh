@@ -101,7 +101,12 @@ if [ "$TEST" = 1 ]; then
 
 	echo
 	echo "== FaultySynth with its faults switched off: denormals should PASS =="
-	"$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0" | grep -E "^Denormals \[PASS\]"
+	out=$("$CLI" "$FAULTY" --only denormals --tail 8 --set "Denormal trap=0")
+	echo "$out" | grep -E "^Denormals \[PASS\]"
+
+	echo
+	echo "== The report says which OS and type of machine it ran on =="
+	echo "$out" | grep -E "^Tested on macOS [0-9.]+; .*[0-9]+ cores?; [0-9]+ GB memory; TestRig running as "
 
 	echo
 	echo "== FaultySynth's state chunk leaves out \"Not saved\": TestRig should note it (without failing),"

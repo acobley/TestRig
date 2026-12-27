@@ -24,20 +24,23 @@ namespace BuildInfo
     // the commit changes: __DATE__ is the date of the build that took it in.
     String compiled() { return String (__DATE__) + " " + String (__TIME__); }
 
+    String architecture()
+    {
+       #if JUCE_ARM && JUCE_64BIT
+        return "arm64";
+       #elif JUCE_ARM
+        return "arm";
+       #elif JUCE_INTEL && JUCE_64BIT
+        return "x86-64";
+       #else
+        return "x86";
+       #endif
+    }
+
     String platform()
     {
-        String arch =
-           #if JUCE_ARM && JUCE_64BIT
-            "arm64";
-           #elif JUCE_ARM
-            "arm";
-           #elif JUCE_INTEL && JUCE_64BIT
-            "x86-64";
-           #else
-            "x86";
-           #endif
         // JUCE says "Mac OSX 26.2"
-        return SystemStats::getOperatingSystemName().replace ("Mac OSX", "macOS") + ", " + arch;
+        return SystemStats::getOperatingSystemName().replace ("Mac OSX", "macOS") + ", " + architecture();
     }
 
     String juce()     { return SystemStats::getJUCEVersion(); }

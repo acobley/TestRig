@@ -691,6 +691,7 @@ void TestRunner::run (TestReport& report)
 {
     report.settings = settings;
     report.started = Time::getCurrentTime();
+    report.machine = MachineInfo::current();
     const auto startTicks = Time::getHighResolutionTicks();
 
     // if the plug-in takes TestRig down, the next launch says which and where

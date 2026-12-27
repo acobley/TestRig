@@ -86,6 +86,12 @@ macOS and Windows. On Windows, see [Windows](#windows).
    **Export...** writes PNGs of every tab, `summary.txt`, `aliasing.csv`,
    `nan-cases.csv`, `settings.csv` (and `response.csv` for an effect), the log and the same
    PDF as `report.pdf` into a new folder.
+   Every report has a **Tested on** line (the Summary tab, the text report,
+   `summary.txt` and the PDF): the OS and its version, the type of machine
+   (a Mac's model, a PC's maker and model, or its motherboard if it's
+   self-built), the processor and cores, the memory, and whether TestRig ran
+   as arm64 or x86-64 (or under Rosetta). It never includes the computer's
+   name, serial number or user.
 5. **Copying text** to paste elsewhere:
    - **Highlight and copy**: drag over any text in a results tab (the
      Summary's header and cards, findings, NaN/Inf cases, titles, legends,
@@ -262,7 +268,7 @@ The exit code is 0 for pass or warn, 1 for fail and 2 if it could not run.
 instrument or effect, name, maker, file), the folders searched and anything
 that failed; `--list --path <folder>` (repeatable) scans only those folders,
 VST3s only.
-`--param-sweep` runs the parameter noise test (above) on its own; `--param-sweep "cut,res"` moves only parameters whose names contain one of those parts, and with `--csv` it also writes `param-noise.csv` and the WAV clips (`param-noise-clips/`).
+`--param-sweep` runs the parameter noise test (above) on its own; `--param-sweep "cut,res"` moves only parameters whose names contain one of those parts, and with `--csv` (which writes `summary.txt`, the text report, beside the CSVs) it also writes `param-noise.csv` and the WAV clips (`param-noise-clips/`).
 `--only aliasing,denormals,nan,response,distortion` picks tests; `--sweep 3` sets the response sweep's length. `--level -6` sets an effect's test-tone level. `--thd-hz 1000` and `--thd-level -6` set the distortion test's tone (default: `--level`). `--program "Telephone Line"` picks one of the plug-in's factory programs by name or number before testing (`--program list` prints them). `--set "Name=0.5"` sets a
 parameter (0-1) first, and the report ends with its value after the run; a value that isn't a number is the parameter's text (`--set "Patch Filter In 1=EXT IN"`).
 `--as-effect` (or `--sidechain`) tests an instrument with an audio input as an effect, through that input (see above); `--input-bus 1` picks the input, `--gate-note 69` the note held, `--no-gate` holds none, `--no-profile` skips Minisonic's EXT IN patch. `--list` tags instruments with an input `[ext in: "<bus>"]`, loading VST3 instruments to find out (`--no-probe` skips that). `--settle 1` is how long the message loop runs after the

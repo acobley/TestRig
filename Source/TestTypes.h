@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "MachineInfo.h"
 #include <vector>
 #include <complex>
 
@@ -389,6 +390,7 @@ struct TestReport
     bool isEffect = false;      // tested with audio in rather than MIDI notes
     TestSettings settings;
     juce::Time started;
+    MachineInfo machine;        // the computer it ran on
     double secondsTaken = 0;
     bool cancelled = false;
     juce::String error;

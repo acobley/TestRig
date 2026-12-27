@@ -107,7 +107,8 @@ set(ENGINE_SOURCES
     Source/ParamNoise.cpp
     Source/ReportText.cpp
     Source/PluginScan.cpp
-    Source/BuildInfo.cpp)
+    Source/BuildInfo.cpp
+    Source/MachineInfo.cpp)
 
 # Audio Units are macOS-only: Windows hosts VST3 only
 if(APPLE)
@@ -243,8 +244,10 @@ endif()
 # Unit tests of the analysis, on synthetic signals
 #-----------------------------------------------------------------------------
 juce_add_console_app(TestRigAnalysisTests PRODUCT_NAME "TestRigAnalysisTests")
-target_sources(TestRigAnalysisTests PRIVATE Source/ExtInput.cpp Source/HarmonicAnalysis.cpp Source/DistortionAnalysis.cpp Source/FreqResponse.cpp Source/ParamNoise.cpp tests/AnalysisTests.cpp)
-target_compile_definitions(TestRigAnalysisTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_sources(TestRigAnalysisTests PRIVATE Source/ExtInput.cpp Source/HarmonicAnalysis.cpp Source/DistortionAnalysis.cpp Source/FreqResponse.cpp Source/ParamNoise.cpp Source/BuildInfo.cpp Source/MachineInfo.cpp tests/AnalysisTests.cpp)
+add_dependencies(TestRigAnalysisTests TestRigGitVersion)
+target_include_directories(TestRigAnalysisTests PRIVATE "${TESTRIG_GENERATED_DIR}")
+target_compile_definitions(TestRigAnalysisTests PRIVATE TESTRIG_VERSION="${APP_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(TestRigAnalysisTests PRIVATE
     juce::juce_audio_processors
     juce::juce_dsp
@@ -339,7 +342,8 @@ if(TESTRIG_FIXTURE)
     testrig_cli_test(faultysynth-fails FaultySynth 1
         "--step@@6@@--tail@@8" "^OVERALL: FAIL")
     testrig_cli_test(faultysynth-honest-denormals-pass FaultySynth 0
-        "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0" "^Denormals \\[PASS\\]")
+        "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0"
+        "^Denormals \\[PASS\\]@@^Tested on (macOS|Windows) [^;]*[0-9][^;]*; .*[0-9]+ cores?; [0-9]+ GB memory; TestRig running as ")
     testrig_cli_test(faultysynth-state-restored FaultySynth 0
         "--only@@denormals@@--tail@@8@@--set@@Denormal trap=0@@--set@@Not saved=1"
         "^OVERALL: PASS@@didn't bring back: Not saved \\(High -> Low\\)\\. TestRig set it back@@^    1 read-only \\(live\\).*: Meter@@^After the run: Denormal trap = Off@@^After the run: Not saved = High@@^    Not saved = High  \\(default Low\\)")
