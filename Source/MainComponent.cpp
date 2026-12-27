@@ -622,36 +622,39 @@ void MainComponent::exportTo (File parent)
 {
     if (lastReport == nullptr) return;
 
-    const auto name = File::createLegalFileName (lastReport->plugin.name + " " + lastReport->started.formatted ("%Y-%m-%d %H%M"));
+    // Every file says which test it's from, so one taken out of the folder still does
+    const auto name = lastReport->fileName();
+    const auto prefix = lastReport->testName() + " - ";
     auto dir = parent.getChildFile (name);
     dir.createDirectory();
+    const auto fileFor = [&] (const String& leaf) { return dir.getChildFile (prefix + leaf); };
 
-    dir.getChildFile ("summary.txt").replaceWithText (ReportText::make (*lastReport));
+    fileFor ("summary.txt").replaceWithText (ReportText::make (*lastReport));
     if (! lastReport->settings.runParamNoise)   // (a parameter noise run is a run of its own)
     {
-        dir.getChildFile ("aliasing.csv").replaceWithText (ReportText::aliasCsv (*lastReport));
-        dir.getChildFile ("nan-cases.csv").replaceWithText (ReportText::nanCsv (*lastReport));
+        fileFor ("aliasing.csv").replaceWithText (ReportText::aliasCsv (*lastReport));
+        fileFor ("nan-cases.csv").replaceWithText (ReportText::nanCsv (*lastReport));
     }
-    dir.getChildFile ("settings.csv").replaceWithText (ReportText::settingsCsv (*lastReport));
+    fileFor ("settings.csv").replaceWithText (ReportText::settingsCsv (*lastReport));
     if (lastReport->isEffect)
-        dir.getChildFile ("response.csv").replaceWithText (ReportText::responseCsv (*lastReport));
+        fileFor ("response.csv").replaceWithText (ReportText::responseCsv (*lastReport));
     if (lastReport->distortion.verdict != Verdict::notRun)
     {
-        dir.getChildFile ("distortion.csv").replaceWithText (ReportText::distortionCsv (*lastReport));
-        dir.getChildFile ("distortion-spectrum.csv").replaceWithText (ReportText::distortionSpectrumCsv (*lastReport));
+        fileFor ("distortion.csv").replaceWithText (ReportText::distortionCsv (*lastReport));
+        fileFor ("distortion-spectrum.csv").replaceWithText (ReportText::distortionSpectrumCsv (*lastReport));
     }
     if (lastReport->paramNoise.verdict != Verdict::notRun)
     {
-        dir.getChildFile ("param-noise.csv").replaceWithText (ReportText::paramNoiseCsv (*lastReport));
-        ReportText::writeParamNoiseClips (*lastReport, dir.getChildFile ("param-noise-clips"), false);
+        fileFor ("param-noise.csv").replaceWithText (ReportText::paramNoiseCsv (*lastReport));
+        ReportText::writeParamNoiseClips (*lastReport, dir.getChildFile ("param-noise-clips"), false, prefix);
     }
-    dir.getChildFile ("log.txt").replaceWithText (logView.getText());
-    savePdf (dir.getChildFile ("report.pdf"));
+    fileFor ("log.txt").replaceWithText (logView.getText());
+    savePdf (dir.getChildFile (name + ".pdf"));
 
     {
         SelectableText::NoSelectionDrawn plain;
         auto img = createComponentSnapshot (getLocalBounds(), true, 1.0f);
-        FileOutputStream out (dir.getChildFile ("0-window.png"));
+        FileOutputStream out (fileFor ("0-window.png"));
         if (out.openedOk()) { out.setPosition (0); out.truncate(); PNGImageFormat().writeImageToStream (img, out); }
     }
 
@@ -670,7 +673,7 @@ void MainComponent::exportTo (File parent)
         {
             SelectableText::NoSelectionDrawn plain;
             auto img = c->createComponentSnapshot (c->getLocalBounds(), true, 2.0f);
-            FileOutputStream out (dir.getChildFile (names[i]));
+            FileOutputStream out (fileFor (names[i]));
             if (out.openedOk())
             {
                 out.setPosition (0);
@@ -691,7 +694,7 @@ void MainComponent::savePdfAs()
 {
     if (lastReport == nullptr) return;
 
-    const auto name = File::createLegalFileName (lastReport->plugin.name + " " + lastReport->started.formatted ("%Y-%m-%d %H%M")) + ".pdf";
+    const auto name = lastReport->fileName() + ".pdf";
     chooser = std::make_unique<FileChooser> ("Save the report as a PDF",
                                              File::getSpecialLocation (File::userDocumentsDirectory).getChildFile (name), "*.pdf");
     chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,

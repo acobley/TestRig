@@ -498,6 +498,44 @@ int main()
         check (m.os.isNotEmpty() && m.processor.isNotEmpty() && m.memory.isNotEmpty() && m.process.isNotEmpty(), "this machine is described");
     }
 
+    std::cout << "\nThe test's name in saved file names\n";
+    {
+        const auto pass = Verdict::pass;
+        TestReport full;    // a synth, every standard test
+        full.plugin.name = "MS-20: V2";
+        full.started = juce::Time (2026, 11, 27, 16, 0);
+        full.aliasing.verdict = full.denormals.verdict = full.nan.verdict = full.distortion.verdict = pass;
+        check (full.testName() == "Full test", "every test: Full test");
+        check (full.fileName() == "MS-20 V2 - Full test - 2026-12-27 1600", "plug-in, test and time, with nothing Windows refuses: " + full.fileName());
+
+        auto fx = full;
+        fx.isEffect = true;
+        check (fx.testName() == "Aliasing + Denormals + NaN-Inf + Distortion", "an effect stopped before its response isn't a full test");
+        fx.response.verdict = pass;
+        check (fx.testName() == "Full test", "an effect's full test includes the response");
+
+        auto ext = fx;
+        ext.settings.instrumentAsEffect = true;
+        check (ext.testName() == "Ext In", "every test through the audio input: Ext In");
+
+        TestReport one;
+        one.settings.runDenormals = one.settings.runNaN = one.settings.runResponse = one.settings.runDistortion = false;
+        check (one.testName() == "Aliasing", "stopped before anything finished: what was asked for");
+        one.aliasing.verdict = Verdict::fail;
+        check (one.testName() == "Aliasing", "aliasing alone");
+        one.isEffect = one.settings.instrumentAsEffect = true;
+        check (one.testName() == "Ext In Aliasing", "aliasing alone, through the audio input");
+
+        TestReport param;
+        param.settings = one.settings;
+        param.settings.instrumentAsEffect = param.settings.runAliasing = false;
+        param.settings.runParamNoise = true;
+        param.paramNoise.verdict = Verdict::warn;
+        check (param.testName() == "Param test", "the parameter noise sweep: Param test");
+        param.settings.instrumentAsEffect = true;
+        check (param.testName() == "Ext In Param test", "and through the audio input");
+    }
+
     std::cout << (failures == 0 ? "\nAll passed\n" : "\nFAILURES: ") << (failures == 0 ? "" : juce::String (failures).toRawUTF8()) << "\n";
     return failures == 0 ? 0 : 1;
 }

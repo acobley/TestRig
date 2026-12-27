@@ -420,6 +420,41 @@ struct TestReport
              + (stateNotRestored.size() == 1 ? "it." : "them.");
     }
 
+    /** What was run, for the names of saved files (so nothing a file name
+        can't hold): "Full test" (every standard test that applies),
+        "Aliasing", "Aliasing + Distortion" or "Param test", with "Ext In" in
+        front for an instrument tested through its audio input, whose full
+        run is just "Ext In". A stopped run is named for the tests that
+        finished, or if none did, for the ones asked for. */
+    juce::String testName() const
+    {
+        const auto name = [this] (bool finishedOnly)
+        {
+            const auto ran = [finishedOnly] (bool asked, Verdict v) { return asked && (! finishedOnly || v != Verdict::notRun); };
+            juce::StringArray tests;
+            if (ran (settings.runAliasing, aliasing.verdict))               tests.add ("Aliasing");
+            if (ran (settings.runDenormals, denormals.verdict))             tests.add ("Denormals");
+            if (ran (settings.runNaN, nan.verdict))                         tests.add ("NaN-Inf");
+            if (ran (settings.runResponse && isEffect, response.verdict))   tests.add ("Response");
+            if (ran (settings.runDistortion, distortion.verdict))           tests.add ("Distortion");
+            const bool full = tests.size() == (isEffect ? 5 : 4);
+            if (ran (settings.runParamNoise, paramNoise.verdict))           tests.add ("Param test");
+            return full && ! settings.runParamNoise ? juce::String ("Full test") : tests.joinIntoString (" + ");
+        };
+
+        auto s = name (true);
+        if (s.isEmpty()) s = name (false);
+        if (settings.instrumentAsEffect)
+            return s.isEmpty() || s == "Full test" ? juce::String ("Ext In") : "Ext In " + s;
+        return s.isEmpty() ? juce::String ("Test") : s;
+    }
+
+    /** The name a saved report starts with: "MS-20 - Ext In - 2026-12-27 1600" (no extension) */
+    juce::String fileName() const
+    {
+        return juce::File::createLegalFileName (plugin.name + " - " + testName() + " - " + started.formatted ("%Y-%m-%d %H%M"));
+    }
+
     Verdict overall() const
     {
         // Distortion is information (INFO) unless it couldn't measure (WARN)

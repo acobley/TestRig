@@ -310,7 +310,7 @@ void ParamNoiseView::saveClip()
 {
     const auto* c = selected();
     if (c == nullptr || report == nullptr) return;
-    const auto name = File::createLegalFileName (report->plugin.name + " - " + c->name) + ".wav";
+    const auto name = File::createLegalFileName (report->plugin.name + " - " + report->testName() + " - " + c->name) + ".wav";
     chooser = std::make_unique<FileChooser> ("Save the clip", File::getSpecialLocation (File::userDocumentsDirectory).getChildFile (name), "*.wav");
     chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
                           [index = list.getSelectedRow(), r = report] (const FileChooser& fc)

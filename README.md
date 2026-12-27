@@ -85,7 +85,15 @@ macOS and Windows. On Windows, see [Windows](#windows).
    so the PDF looks the same whatever the window's size.
    **Export...** writes PNGs of every tab, `summary.txt`, `aliasing.csv`,
    `nan-cases.csv`, `settings.csv` (and `response.csv` for an effect), the log and the same
-   PDF as `report.pdf` into a new folder.
+   PDF into a new folder.
+   **File names** say which test was run: `MS-20 - Ext In - 2026-12-27 1600.pdf`,
+   and the same name for the export folder. The test is **Full test** (every
+   standard test), the tests that ran (**Aliasing**, or **Aliasing +
+   Distortion**), **Param test** (the Parameter Noise sweep) or **Ext In** (an
+   instrument tested through its audio input; **Ext In Aliasing** if only that
+   ran). A stopped run is named for the tests that finished. Every file in the
+   folder starts with it too, such as `Ext In - summary.txt`. Names you give
+   yourself (`--pdf`) and TestRigCli's `--csv` files stay as they are.
    Every report has a **Tested on** line (the Summary tab, the text report,
    `summary.txt` and the PDF): the OS and its version, the type of machine
    (a Mac's model, a PC's maker and model, or its motherboard if it's

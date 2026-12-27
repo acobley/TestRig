@@ -364,14 +364,14 @@ bool writeClip (const ParamNoiseCase& c, double sampleRate, const File& file)
     return w->writeFromFloatArrays (chans.data(), (int) chans.size(), (int) c.clip[0].size());
 }
 
-int writeParamNoiseClips (const TestReport& r, const File& folder, bool all)
+int writeParamNoiseClips (const TestReport& r, const File& folder, bool all, const String& prefix)
 {
     int n = 0;
     for (auto& c : r.paramNoise.cases)
     {
         if (! all && c.verdict != Verdict::fail && c.verdict != Verdict::warn) continue;
         if (n == 0) folder.createDirectory();
-        const auto name = File::createLegalFileName (verdictName (c.verdict) + " " + c.name) + ".wav";
+        const auto name = File::createLegalFileName (prefix + verdictName (c.verdict) + " " + c.name) + ".wav";
         if (writeClip (c, r.paramNoise.sampleRate, folder.getChildFile (name))) ++n;
     }
     return n;

@@ -44,10 +44,10 @@ namespace ReportText
     juce::String paramNoiseCsv (const TestReport&);
 
     /** Parameter noise: a WAV (24-bit, the test's rate) of the half second
-        round each parameter's worst moment, named "<verdict> <name>.wav", in
+        round each parameter's worst moment, named "<prefix><verdict> <name>.wav", in
         `folder` (made if needed). Only the WARN and FAIL ones unless `all`.
         Returns how many were written. */
-    int writeParamNoiseClips (const TestReport&, const juce::File& folder, bool all);
+    int writeParamNoiseClips (const TestReport&, const juce::File& folder, bool all, const juce::String& prefix = {});
 
     /** One parameter's clip as a WAV file. */
     bool writeClip (const ParamNoiseCase&, double sampleRate, const juce::File&);
